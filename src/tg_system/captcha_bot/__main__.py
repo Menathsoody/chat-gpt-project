@@ -34,6 +34,7 @@ async def _run() -> None:
     try:
         await instance_lock.acquire(wait=parent_guard_task is not None)
         await database.open()
+        await activity.recover_stale_sessions()
         bot = Bot(token=settings.captcha_bot_token)
         dispatcher = Dispatcher()
         service = CaptchaService(database)
