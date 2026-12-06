@@ -77,6 +77,32 @@ async def _record_delivery_with_retry(
     return False
 
 
+async def _record_delivery_cancellation_safe(
+    service: AnonymousService,
+    message_id: int,
+    recipient_id: int,
+    telegram_message_id: int,
+) -> bool:
+    """Finish reply mapping persistence before a cancelled handler exits."""
+    task = asyncio.create_task(
+        _record_delivery_with_retry(
+            service, message_id, recipient_id, telegram_message_id
+        )
+    )
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        try:
+            await asyncio.shield(task)
+        except Exception:
+            logger.exception(
+                "Could not finish anonymous reply mapping persistence during shutdown "
+                "for recipient %s",
+                recipient_id,
+            )
+        raise
+
+
 def build_router(
     database: Database,
     service: AnonymousService,
@@ -179,7 +205,7 @@ def build_router(
                 continue
 
             delivered += 1
-            if not await _record_delivery_with_retry(
+            if not await _record_delivery_cancellation_safe(
                 service, message_id, recipient_id, sent.message_id
             ):
                 mapping_failed += 1
