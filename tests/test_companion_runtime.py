@@ -39,7 +39,31 @@ def test_build_command_passes_model_and_hardware_options_as_arguments(tmp_path):
     assert command[command.index("--n-gpu-layers") + 1] == "-1"
     assert command[command.index("--threads") + 1] == "6"
     assert command[command.index("--ctx-size") + 1] == "4096"
-    assert command[command.index("--api-key") + 1] == "test-key"
+    assert "--api-key" not in command
+    assert "test-key" not in command
+
+
+def test_managed_server_api_key_is_passed_through_environment(monkeypatch):
+    monkeypatch.setenv("PATH", "test-path")
+    monkeypatch.setenv("LLAMA_API_KEY", "inherited-stale-key")
+    runtime = make_runtime(None, "llama-server")
+
+    environment = runtime._build_environment()
+
+    assert environment["LLAMA_API_KEY"] == "test-key"
+    assert environment["PATH"] == "test-path"
+    assert "inherited-stale-key" not in str(environment)
+    assert "LLAMA_API_KEY" not in __import__("os").environ or (
+        __import__("os").environ["LLAMA_API_KEY"] == "inherited-stale-key"
+    )
+
+
+def test_managed_server_without_api_key_clears_inherited_key(monkeypatch):
+    monkeypatch.setenv("LLAMA_API_KEY", "inherited-stale-key")
+    runtime = make_runtime(None, "llama-server")
+    runtime.api_key = None
+
+    assert "LLAMA_API_KEY" not in runtime._build_environment()
 
 
 def test_managed_mode_requires_existing_model(tmp_path):
