@@ -204,13 +204,16 @@ class CaptchaService:
                 "next_task_at": next_at,
             }
 
-    async def expire_due(self) -> list[dict[str, int | None]]:
-        """Close expired challenges and return IDs/message IDs for notifications."""
+    async def expire_due(self, limit: int = 100) -> list[dict[str, int | None]]:
+        """Close a bounded batch of expired challenges and return notification targets."""
+        if not 1 <= limit <= 1000:
+            raise ValueError("CAPTCHA expiry batch limit must be between 1 and 1000")
         now = self._now()
         rows = await self._database.fetch_all(
             """SELECT telegram_id, task_message_id, task_expires_at FROM captcha_state
-               WHERE task_status = 'active' AND task_expires_at <= ?""",
-            (self._iso(now),),
+               WHERE task_status = 'active' AND task_expires_at <= ?
+               ORDER BY task_expires_at, telegram_id LIMIT ?""",
+            (self._iso(now), limit),
         )
         expired: list[dict[str, int | None]] = []
         for row in rows:
