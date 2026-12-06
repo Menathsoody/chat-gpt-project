@@ -13,7 +13,7 @@ from tg_system.core.access import WHITELISTED_BOTS, AccessService
 from tg_system.core.database import Database
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 
-BOT_NAMES = ("blackjack", "companion", "anonymous", "captcha")
+BOT_NAMES = ("companion", "anonymous", "captcha")
 MAX_TELEGRAM_ID = 9_223_372_036_854_775_807
 
 
@@ -76,7 +76,7 @@ def build_router(
     async def enqueue_process(message: Message, command: CommandObject, action: str) -> None:
         name = (command.args or "").strip().lower()
         if name not in BOT_NAMES:
-            await message.answer("Укажи бота: blackjack, companion, anonymous или captcha.")
+            await message.answer("Укажи бота: companion, anonymous или captcha.")
             return
         command_id = await command_queue.enqueue(name, action)
         await message.answer(
@@ -216,7 +216,7 @@ def build_router(
         bot_name = None if target == "all" else target
         if bot_name is not None and bot_name not in BOT_NAMES:
             await message.answer(
-                "Неизвестный бот. Допустимо: all, blackjack, companion, anonymous, captcha."
+                "Неизвестный бот. Допустимо: all, companion, anonymous, captcha."
             )
             return
         reason = parts[2] if len(parts) > 2 else None
@@ -307,7 +307,7 @@ def build_router(
     async def stats(message: Message, command: CommandObject) -> None:
         target = (command.args or "").strip().lower() or None
         if target is not None and target not in BOT_NAMES:
-            await message.answer("Формат: /stats [blackjack|companion|anonymous|captcha]")
+            await message.answer("Формат: /stats [companion|anonymous|captcha]")
             return
         if target is None:
             rows = await database.fetch_all(
