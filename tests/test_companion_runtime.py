@@ -1,6 +1,7 @@
 """Tests for safe llama.cpp server command construction."""
 
 import asyncio
+import os
 import signal
 from pathlib import Path
 
@@ -53,9 +54,7 @@ def test_managed_server_api_key_is_passed_through_environment(monkeypatch):
     assert environment["LLAMA_API_KEY"] == "test-key"
     assert environment["PATH"] == "test-path"
     assert "inherited-stale-key" not in str(environment)
-    assert "LLAMA_API_KEY" not in __import__("os").environ or (
-        __import__("os").environ["LLAMA_API_KEY"] == "inherited-stale-key"
-    )
+    assert os.environ["LLAMA_API_KEY"] == "inherited-stale-key"
 
 
 def test_managed_server_without_api_key_clears_inherited_key(monkeypatch):
