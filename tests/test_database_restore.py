@@ -99,7 +99,7 @@ def test_restore_rejects_incomplete_schema_even_when_version_claims_latest(tmp_p
         )
         connection.executemany(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-            [(version, "2026-01-01T00:00:00Z") for version in range(1, 8)],
+            [(version, "2026-01-01T00:00:00Z") for version in range(1, 9)],
         )
         connection.execute("CREATE TABLE users (telegram_id INTEGER PRIMARY KEY)")
         connection.execute("INSERT INTO users (telegram_id) VALUES (111)")
