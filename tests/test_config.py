@@ -137,3 +137,15 @@ def test_supervisor_child_does_not_reload_shared_dotenv(tmp_path, monkeypatch):
 def test_invalid_companion_api_urls_are_rejected(url):
     with pytest.raises(ValidationError):
         Settings(_env_file=None, companion_api_base_url=url)
+
+
+
+def test_managed_companion_rejects_https_without_server_tls_configuration():
+    with pytest.raises(ValidationError, match="plain HTTP on loopback"):
+        Settings(
+            _env_file=None,
+            companion_server_mode="managed",
+            companion_server_host="127.0.0.1",
+            companion_server_port=8080,
+            companion_api_base_url="https://127.0.0.1:8080",
+        )
