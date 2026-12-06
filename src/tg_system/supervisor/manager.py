@@ -19,6 +19,52 @@ from tg_system.supervisor.registry import ProcessDefinition
 
 logger = logging.getLogger(__name__)
 
+_CHILD_ENV_ALLOWLIST = frozenset({
+    "ALL_PROXY",
+    "APPDATA",
+    "COMSPEC",
+    "CUDA_HOME",
+    "CUDA_PATH",
+    "DYLD_LIBRARY_PATH",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "HOME",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "LANG",
+    "LANGUAGE",
+    "LD_LIBRARY_PATH",
+    "LOCALAPPDATA",
+    "NO_PROXY",
+    "PATH",
+    "PATHEXT",
+    "PROGRAMDATA",
+    "PUBLIC",
+    "PYTHONIOENCODING",
+    "PYTHONUTF8",
+    "SSL_CERT_DIR",
+    "SSL_CERT_FILE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "TZ",
+    "USERPROFILE",
+    "WINDIR",
+})
+
+_CHILD_ENV_ALLOW_PREFIXES = (
+    "CUDA_",
+    "HIP_",
+    "HSA_",
+    "KMP_",
+    "LC_",
+    "NVIDIA_",
+    "OMP_",
+    "ROCR_",
+    "VK_",
+)
+
 ProcessState = Literal["stopped", "running", "restarting", "failed"]
 
 
@@ -287,19 +333,21 @@ class ProcessManager:
     @staticmethod
     def _child_environment(definition: ProcessDefinition) -> dict[str, str]:
         """Pass shared settings and only the selected bot's configuration to a child."""
-        environment = os.environ.copy()
-        allowed = {
-            "TG_SYSTEM_DATABASE_PATH",
-            "TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS",
-            "TG_SYSTEM_LOG_LEVEL",
-        }
         bot_prefix = f"TG_SYSTEM_{definition.name.upper()}_"
-        allowed.update(
-            key for key in environment if key.startswith(bot_prefix)
-        )
-        for key in tuple(environment):
-            if key.startswith("TG_SYSTEM_") and key not in allowed:
-                environment.pop(key)
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if (
+                key.upper() in _CHILD_ENV_ALLOWLIST
+                or key.upper().startswith(_CHILD_ENV_ALLOW_PREFIXES)
+                or key in {
+                    "TG_SYSTEM_DATABASE_PATH",
+                    "TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS",
+                    "TG_SYSTEM_LOG_LEVEL",
+                }
+                or key.startswith(bot_prefix)
+            )
+        }
         environment["TG_SYSTEM_DISABLE_DOTENV"] = "1"
         # Include process creation time so children can detect PID reuse safely.
         parent = psutil.Process()
