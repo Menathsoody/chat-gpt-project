@@ -1,0 +1,267 @@
+"""Cross-platform lifecycle manager for allow-listed child processes."""
+
+import asyncio
+import logging
+import os
+import sys
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+from tg_system.core.database import Database
+from tg_system.supervisor.registry import ProcessDefinition
+
+logger = logging.getLogger(__name__)
+
+ProcessState = Literal["stopped", "running", "restarting", "failed"]
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessSnapshot:
+    """Read-only process state suitable for an administrative status screen."""
+
+    name: str
+    state: ProcessState
+    pid: int | None
+    started_at: str | None
+    last_crash_at: str | None
+    restart_count: int
+    last_error: str | None
+
+
+@dataclass(slots=True)
+class _ManagedProcess:
+    definition: ProcessDefinition
+    process: asyncio.subprocess.Process | None = None
+    state: ProcessState = "stopped"
+    started_at: str | None = None
+    last_crash_at: str | None = None
+    last_error: str | None = None
+    restart_times: deque[float] = field(default_factory=deque)
+    monitor_task: asyncio.Task[None] | None = None
+    expected_stop: bool = False
+
+
+class ProcessManager:
+    """Start, stop, inspect, and recover only registered application processes.
+
+    The manager never invokes a shell. Each child is launched with a fixed
+    interpreter, module name, and argument list using create_subprocess_exec.
+    """
+
+    def __init__(
+        self,
+        database: Database,
+        registry: dict[str, ProcessDefinition],
+        *,
+        project_root: Path | None = None,
+        stop_timeout: float = 10.0,
+        restart_limit: int = 3,
+        restart_window: float = 300.0,
+        restart_delay: float = 2.0,
+    ) -> None:
+        if stop_timeout <= 0 or restart_window <= 0 or restart_delay < 0:
+            raise ValueError("Process timing settings are invalid")
+        if restart_limit < 0:
+            raise ValueError("restart_limit cannot be negative")
+        if any(name != definition.name for name, definition in registry.items()):
+            raise ValueError("Registry keys must match process definition names")
+
+        self._database = database
+        self._registry = dict(registry)
+        self._project_root = (project_root or Path.cwd()).resolve()
+        self._stop_timeout = stop_timeout
+        self._restart_limit = restart_limit
+        self._restart_window = restart_window
+        self._restart_delay = restart_delay
+        self._items = {
+            name: _ManagedProcess(definition)
+            for name, definition in self._registry.items()
+        }
+        self._lock = asyncio.Lock()
+        self._closing = False
+
+    async def start(self, name: str) -> ProcessSnapshot:
+        """Start a registered process; repeated start requests are idempotent."""
+        item = self._get_item(name)
+        async with self._lock:
+            if item.process is not None and item.process.returncode is None:
+                return self._snapshot(item)
+            await self._spawn(item, is_restart=False)
+            return self._snapshot(item)
+
+    async def stop(self, name: str) -> ProcessSnapshot:
+        """Stop a process gracefully, escalating to kill after the timeout."""
+        item = self._get_item(name)
+        async with self._lock:
+            process = item.process
+            if process is None or process.returncode is not None:
+                item.process = None
+                item.state = "stopped"
+                return self._snapshot(item)
+
+            item.expected_stop = True
+            item.state = "stopped"
+            process.terminate()
+            try:
+                await asyncio.wait_for(process.wait(), timeout=self._stop_timeout)
+            except TimeoutError:
+                logger.warning("Process %s did not stop in time; killing it", name)
+                process.kill()
+                await process.wait()
+            item.process = None
+            item.expected_stop = False
+            await self._record_event(name, "stopped", process.pid, None)
+            return self._snapshot(item)
+
+    async def restart(self, name: str) -> ProcessSnapshot:
+        """Restart a process without allowing its monitor to auto-restart it."""
+        await self.stop(name)
+        return await self.start(name)
+
+    async def status(self, name: str) -> ProcessSnapshot:
+        """Return the latest state for one registered process."""
+        item = self._get_item(name)
+        async with self._lock:
+            process = item.process
+            if process is not None and process.returncode is not None:
+                item.process = None
+                if item.state == "running":
+                    item.state = "stopped"
+            return self._snapshot(item)
+
+    async def status_all(self) -> list[ProcessSnapshot]:
+        """Return snapshots for all managed processes in registry order."""
+        return [await self.status(name) for name in self._registry]
+
+    async def close(self) -> None:
+        """Stop all managed children; one failure does not prevent other stops."""
+        self._closing = True
+        for name in self._registry:
+            try:
+                await self.stop(name)
+            except (ProcessLookupError, OSError):
+                logger.exception("Could not stop managed process %s", name)
+
+    async def monitor_once(self) -> None:
+        """Inspect children and recover unexpected exits, if restart budget allows."""
+        if self._closing:
+            return
+        async with self._lock:
+            for item in self._items.values():
+                process = item.process
+                if process is None or process.returncode is None:
+                    continue
+                item.process = None
+                if item.expected_stop or self._closing:
+                    item.state = "stopped"
+                    continue
+
+                item.last_crash_at = self._now()
+                item.last_error = f"Process exited with code {process.returncode}"
+                item.state = "restarting"
+                await self._record_event(
+                    item.definition.name, "crashed", process.pid, item.last_error
+                )
+                now = time.monotonic()
+                while item.restart_times and now - item.restart_times[0] > self._restart_window:
+                    item.restart_times.popleft()
+
+                if len(item.restart_times) >= self._restart_limit:
+                    item.state = "failed"
+                    logger.error(
+                        "Restart limit reached for %s; automatic recovery paused",
+                        item.definition.name,
+                    )
+                    continue
+
+                item.restart_times.append(now)
+                if self._restart_delay:
+                    await asyncio.sleep(self._restart_delay)
+                try:
+                    await self._spawn(item, is_restart=True)
+                except (OSError, RuntimeError) as exc:
+                    item.state = "failed"
+                    item.last_error = str(exc)
+                    logger.exception("Could not restart process %s", item.definition.name)
+
+    async def run_monitor(self, interval: float = 1.0) -> None:
+        """Run the monitor until cancelled or close() is called."""
+        if interval <= 0:
+            raise ValueError("Monitor interval must be positive")
+        try:
+            while not self._closing:
+                await self.monitor_once()
+                await asyncio.sleep(interval)
+        except asyncio.CancelledError:
+            raise
+        finally:
+            await self.close()
+
+    async def _spawn(self, item: _ManagedProcess, *, is_restart: bool) -> None:
+        process = item.process
+        if process is not None and process.returncode is None:
+            return
+
+        definition = item.definition
+        argv = [sys.executable, "-m", definition.module, *definition.args]
+        child = await asyncio.create_subprocess_exec(
+            *argv,
+            cwd=os.fspath(self._project_root),
+            env=os.environ.copy(),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        item.process = child
+        item.state = "running"
+        item.started_at = self._now()
+        item.last_error = None
+        item.expected_stop = False
+        await self._record_event(
+            definition.name,
+            "restarted" if is_restart else "started",
+            child.pid,
+            None,
+        )
+        logger.info("Started %s (pid=%s)", definition.name, child.pid)
+
+    async def _record_event(
+        self,
+        name: str,
+        event_type: str,
+        pid: int | None,
+        details: str | None,
+    ) -> None:
+        await self._database.execute(
+            """INSERT INTO process_events
+               (process_name, event_type, pid, occurred_at, details)
+               VALUES (?, ?, ?, ?, ?)""",
+            (name, event_type, pid, self._now(), details),
+        )
+
+    def _get_item(self, name: str) -> _ManagedProcess:
+        try:
+            return self._items[name]
+        except KeyError as exc:
+            raise ValueError(f"Unknown managed process: {name}") from exc
+
+    @staticmethod
+    def _now() -> str:
+        return datetime.now(UTC).isoformat()
+
+    @staticmethod
+    def _snapshot(item: _ManagedProcess) -> ProcessSnapshot:
+        process = item.process
+        return ProcessSnapshot(
+            name=item.definition.name,
+            state=item.state,
+            pid=process.pid if process is not None and process.returncode is None else None,
+            started_at=item.started_at,
+            last_crash_at=item.last_crash_at,
+            restart_count=len(item.restart_times),
+            last_error=item.last_error,
+        )
