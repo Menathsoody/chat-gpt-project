@@ -39,3 +39,12 @@ async def test_concurrent_backups_use_independent_temporary_files(database, tmp_
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     finally:
         connection.close()
+
+
+@pytest.mark.asyncio
+async def test_backup_rejects_active_database_path_without_damaging_connection(database) -> None:
+    with pytest.raises(ValueError, match="active database file"):
+        await database.backup_to(database.path)
+
+    row = await database.fetch_one("SELECT 1 AS value")
+    assert row["value"] == 1
