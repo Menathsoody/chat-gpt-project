@@ -2,7 +2,7 @@
 
 Модульная экосистема независимых Telegram-приложений: Admin Bot, AI Companion, Anonymous Bot и CAPTCHA Challenge. Каждый бот запускается отдельным процессом; общая инфраструктура использует SQLite и Supervisor.
 
-Стек: Python 3.11+, aiogram 3, asyncio, SQLite. Локальная языковая модель будет работать отдельным процессом через llama.cpp server.
+Стек: Python 3.11+, aiogram 3, asyncio, SQLite. AI Companion может запускать локальный llama.cpp server отдельным процессом или подключаться к внешнему совместимому API.
 
 ## Текущее состояние
 
