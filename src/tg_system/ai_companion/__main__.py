@@ -15,7 +15,10 @@ from tg_system.core.activity import ActivityTracker
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
-from tg_system.core.parent_guard import run_polling_with_parent_guard
+from tg_system.core.parent_guard import (
+    start_supervisor_parent_guard,
+    stop_supervisor_parent_guard,
+)
 
 
 def _install_sigterm_handler(loop: asyncio.AbstractEventLoop, task: asyncio.Task) -> None:
@@ -62,6 +65,7 @@ async def _close_resources(
 
 
 async def _run() -> None:
+    parent_guard_task = start_supervisor_parent_guard()
     loop = asyncio.get_running_loop()
     current_task = asyncio.current_task()
     if current_task is not None:
@@ -119,12 +123,12 @@ async def _run() -> None:
         dispatcher = Dispatcher()
         dispatcher.include_router(build_router(service, activity))
         await service.start()
-        await run_polling_with_parent_guard(
-            dispatcher,
+        await dispatcher.start_polling(
             bot,
             allowed_updates=dispatcher.resolve_used_update_types(),
         )
     finally:
+        await stop_supervisor_parent_guard(parent_guard_task)
         await _close_resources(activity, service, client, bot, runtime, database)
 
 
