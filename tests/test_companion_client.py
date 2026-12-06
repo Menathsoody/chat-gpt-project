@@ -59,6 +59,7 @@ async def test_client_formats_messages_and_counts_tokens(monkeypatch) -> None:
         ("/tokenize", {"content": "formatted prompt", "add_special": True}),
     ]
     assert fake.options["headers"]["Authorization"] == "Bearer secret"
+    assert fake.options["trust_env"] is False
     assert isinstance(fake.options["timeout"], httpx.Timeout)
     assert fake.options["timeout"].read == 12
 
@@ -146,3 +147,22 @@ async def test_client_rejects_malformed_api_payloads(monkeypatch) -> None:
 def test_client_rejects_unsupported_api_scheme() -> None:
     with pytest.raises(ValueError, match="http:// or https://"):
         LlamaCppClient("ftp://127.0.0.1:8080")
+
+
+
+def test_remote_client_keeps_explicit_proxy_environment_support(monkeypatch) -> None:
+    fake = FakeAsyncClient()
+    monkeypatch.setattr(
+        "tg_system.ai_companion.client.httpx.AsyncClient",
+        lambda **kwargs: fake,
+    )
+
+    LlamaCppClient("https://model.example:8443", api_key="secret")
+
+    assert fake.options["trust_env"] is True
+
+
+@pytest.mark.parametrize("url", ["http://", "https://"])
+def test_client_rejects_api_url_without_hostname(url: str) -> None:
+    with pytest.raises(ValueError, match="must include a host"):
+        LlamaCppClient(url)
