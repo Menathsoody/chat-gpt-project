@@ -254,6 +254,9 @@ class Database:
 
     async def backup_to(self, destination: Path) -> Path:
         """Create and verify a consistent SQLite online backup."""
+        destination = destination.expanduser()
+        if destination.is_symlink():
+            raise ValueError("Backup destination must not be a symlink")
         destination = destination.resolve()
         active_database_paths = {
             self._path.expanduser().resolve(),
