@@ -83,6 +83,8 @@ def test_parent_guard_treats_zombie_parent_as_dead(monkeypatch):
 @pytest.mark.asyncio
 async def test_parent_exit_cancels_complete_bot_lifecycle(monkeypatch):
     class ImmediateExitGuard:
+        pid = 123
+
         async def wait_for_parent_exit(self):
             return None
 
