@@ -1,4 +1,8 @@
 """Tests for safe configuration parsing."""
+
+import pytest
+from pydantic import ValidationError
+
 from tg_system.core.config import Settings
 
 
@@ -8,9 +12,6 @@ def test_empty_tokens_are_treated_as_unset():
 
 
 def test_invalid_sqlite_timeout_is_rejected():
-    from pydantic import ValidationError
-    import pytest
-
     with pytest.raises(ValidationError):
         Settings(_env_file=None, sqlite_busy_timeout_ms=-1)
 
