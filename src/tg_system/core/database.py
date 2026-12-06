@@ -110,6 +110,37 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         """CREATE INDEX idx_captcha_state_due
             ON captcha_state (task_status, next_task_at)""",
     )),
+    (5, (
+        """CREATE TABLE anonymous_participants (
+            telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
+            started_at TEXT NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
+        )""",
+        """CREATE TABLE anonymous_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            author_telegram_id INTEGER NOT NULL REFERENCES users(telegram_id),
+            text TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 4096),
+            created_at TEXT NOT NULL,
+            reply_to_message_id INTEGER REFERENCES anonymous_messages(id)
+        )""",
+        """CREATE INDEX idx_anonymous_messages_author_time
+            ON anonymous_messages (author_telegram_id, created_at)""",
+        """CREATE TABLE anonymous_deliveries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            message_id INTEGER NOT NULL REFERENCES anonymous_messages(id) ON DELETE CASCADE,
+            recipient_telegram_id INTEGER NOT NULL REFERENCES users(telegram_id),
+            telegram_message_id INTEGER NOT NULL,
+            delivered_at TEXT NOT NULL,
+            UNIQUE (recipient_telegram_id, telegram_message_id),
+            UNIQUE (message_id, recipient_telegram_id)
+        )""",
+        """CREATE INDEX idx_anonymous_deliveries_lookup
+            ON anonymous_deliveries (recipient_telegram_id, telegram_message_id)""",
+        """CREATE TABLE anonymous_rate_limits (
+            telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
+            last_message_at TEXT NOT NULL
+        )""",
+    )),
 )
 
  
