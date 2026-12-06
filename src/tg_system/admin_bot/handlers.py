@@ -167,7 +167,7 @@ def build_router(
             "/blocks <telegram_id> [страница] — список блокировок\n"
             "/scores — таблица баллов CAPTCHA\n"
             "/anonymous_logs [количество] — журнал анонимных сообщений\n"
-            "/stats [bot] — статистика активности\n"
+            "/stats [bot] или /stats <telegram_id> [bot] — статистика активности\n"
             "/backup — создать резервную копию\n"
             "/pc — доступные показатели компьютера\n"
         )
@@ -406,10 +406,59 @@ def build_router(
 
     @router.message(Command("stats"), owner_filter)
     async def stats(message: Message, command: CommandObject) -> None:
-        target = (command.args or "").strip().lower() or None
-        if target is not None and target not in BOT_NAMES:
-            await message.answer("Формат: /stats [companion|anonymous|captcha]")
+        parts = (command.args or "").split()
+        telegram_id: int | None = None
+        target: str | None = None
+        if len(parts) == 1:
+            if parts[0].lower() in BOT_NAMES:
+                target = parts[0].lower()
+            else:
+                telegram_id = _parse_telegram_id(parts[0])
+        elif len(parts) == 2:
+            telegram_id = _parse_telegram_id(parts[0])
+            target = parts[1].lower()
+        elif parts:
+            telegram_id = None
+
+        if parts and (
+            (len(parts) == 1 and telegram_id is None and target is None)
+            or (len(parts) == 2 and (telegram_id is None or target not in BOT_NAMES))
+            or len(parts) > 2
+        ):
+            await message.answer("Формат: /stats [bot] или /stats <telegram_id> [bot]")
             return
+
+        if telegram_id is not None:
+            query = """SELECT bot_name, started_at, ended_at, last_seen_at
+                       FROM bot_activity WHERE telegram_id = ?"""
+            parameters: tuple[object, ...] = (telegram_id,)
+            if target is not None:
+                query += " AND bot_name = ?"
+                parameters += (target,)
+            query += " ORDER BY started_at DESC, id DESC LIMIT 20"
+            rows = await database.fetch_all(query, parameters)
+            if not rows:
+                await message.answer(f"Нет записей активности для {telegram_id}.")
+                return
+            lines = [f"Активность пользователя {telegram_id} (последние 20 сессий):"]
+            for row in rows:
+                started = str(row["started_at"])
+                last_seen = str(row["ended_at"] or row["last_seen_at"] or started)
+                seconds_row = await database.fetch_one(
+                    """SELECT MAX(0, CAST(
+                           (julianday(?) - julianday(?)) * 86400 AS INTEGER
+                       )) AS seconds""",
+                    (last_seen, started),
+                )
+                seconds = int(seconds_row["seconds"] or 0) if seconds_row else 0
+                state = "активна" if row["ended_at"] is None else "завершена"
+                lines.append(
+                    f"• {row['bot_name']} | {started} — {last_seen} | "
+                    f"{seconds // 3600} ч {(seconds % 3600) // 60} мин | {state}"
+                )
+            await message.answer("\\n".join(lines))
+            return
+
         if target is None:
             rows = await database.fetch_all(
                 """SELECT bot_name, COUNT(*) AS sessions,
@@ -448,7 +497,7 @@ def build_router(
                 f"учтённая длительность {seconds // 3600} ч {(seconds % 3600) // 60} мин; "
                 f"последний старт {row['last_started'] or '—'}"
             )
-        await message.answer("\n".join(lines))
+        await message.answer("\\n".join(lines))
 
     @router.message(Command("backup"), owner_filter)
     async def backup(message: Message) -> None:
