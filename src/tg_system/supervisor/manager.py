@@ -4,14 +4,14 @@ import asyncio
 import logging
 import os
 import sys
-
-import psutil
 import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
+
+import psutil
 
 from tg_system.core.database import Database
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
