@@ -54,6 +54,8 @@ def test_child_environment_exposes_only_selected_bot_settings(database, monkeypa
         "OPENAI_API_KEY": "unrelated-secret",
         "AWS_SECRET_ACCESS_KEY": "cloud-secret",
         "PATH": os.environ.get("PATH", ""),
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
         "CUDA_VISIBLE_DEVICES": "0",
         "NVIDIA_VISIBLE_DEVICES": "all",
         "HTTP_PROXY": "http://proxy.example:8080",
@@ -77,6 +79,8 @@ def test_child_environment_exposes_only_selected_bot_settings(database, monkeypa
     assert "OPENAI_API_KEY" not in environment
     assert "AWS_SECRET_ACCESS_KEY" not in environment
     assert environment["PATH"] == values["PATH"]
+    assert environment["PYTHONUNBUFFERED"] == "1"
+    assert environment["PYTHONDONTWRITEBYTECODE"] == "1"
     assert environment["CUDA_VISIBLE_DEVICES"] == "0"
     assert environment["NVIDIA_VISIBLE_DEVICES"] == "all"
     assert environment["HTTP_PROXY"] == "http://proxy.example:8080"
