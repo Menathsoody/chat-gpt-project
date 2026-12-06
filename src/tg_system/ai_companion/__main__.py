@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import signal
 
 from aiogram import Bot, Dispatcher
 
@@ -16,20 +17,36 @@ from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
 
 
+def _install_sigterm_handler(loop: asyncio.AbstractEventLoop, task: asyncio.Task) -> None:
+    """Route SIGTERM into task cancellation, including during model startup."""
+    try:
+        loop.add_signal_handler(signal.SIGTERM, task.cancel)
+    except (NotImplementedError, RuntimeError, ValueError):
+        signal.signal(
+            signal.SIGTERM,
+            lambda *_: loop.call_soon_threadsafe(task.cancel),
+        )
+
+
 async def _run() -> None:
+    loop = asyncio.get_running_loop()
+    current_task = asyncio.current_task()
+    if current_task is not None:
+        _install_sigterm_handler(loop, current_task)
+
     settings = get_settings()
     if not settings.companion_bot_token:
         raise RuntimeError("TG_SYSTEM_COMPANION_BOT_TOKEN is required")
 
     configure_logging(settings.log_level)
     database = Database(settings.database_path, settings.sqlite_busy_timeout_ms)
-    await database.open()
     bot: Bot | None = None
     client: LlamaCppClient | None = None
     runtime: LlamaServerRuntime | None = None
     service: CompanionService | None = None
     activity = ActivityTracker(database, "companion")
     try:
+        await database.open()
         if settings.companion_server_mode == "managed":
             runtime = LlamaServerRuntime(
                 executable=settings.companion_server_executable,
@@ -83,13 +100,14 @@ async def _run() -> None:
             await bot.session.close()
         if runtime is not None:
             await runtime.stop()
-        await database.close()
+        if database.is_open:
+            await database.close()
 
 
 def main() -> None:
     try:
         asyncio.run(_run())
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, asyncio.CancelledError):
         logging.getLogger(__name__).info("AI Companion stopped")
 
 
