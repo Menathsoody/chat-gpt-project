@@ -3,6 +3,8 @@
 import asyncio
 
 import pytest
+from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
+from aiogram.methods import SendMessage
 
 from tg_system.captcha_bot.scheduler import run_scheduler
 
@@ -11,6 +13,7 @@ class FakeService:
     def __init__(self, *, save_failures: int = 0) -> None:
         self.save_failures = save_failures
         self.deferred: list[tuple[int, int, str]] = []
+        self.retry_delays = []
         self.saved: list[tuple[int, int, str]] = []
 
     async def expire_due(self):
@@ -33,17 +36,26 @@ class FakeService:
         return True
 
     async def defer_failed_delivery(
-        self, telegram_id: int, *, challenge_number: int, task_expires_at: str
+        self,
+        telegram_id: int,
+        *,
+        challenge_number: int,
+        task_expires_at: str,
+        retry_delay=None,
     ) -> None:
         self.deferred.append((telegram_id, challenge_number, task_expires_at))
+        self.retry_delays.append(retry_delay)
 
 
 class FakeBot:
-    def __init__(self, *, send_error: bool = False) -> None:
+    def __init__(self, *, send_error: bool = False, send_exception=None) -> None:
         self.send_error = send_error
+        self.send_exception = send_exception
         self.sent: list[tuple[int, str]] = []
 
     async def send_message(self, chat_id: int, text: str):
+        if self.send_exception is not None:
+            raise self.send_exception
         if self.send_error:
             raise RuntimeError("Telegram unavailable")
         self.sent.append((chat_id, text))
@@ -220,3 +232,50 @@ async def test_message_id_persistence_finishes_before_scheduler_cancellation(
 
     assert len(bot.sent) == 1
     assert saved == [(12345, 987, "2026-12-06T13:00:00+00:00")]
+
+
+
+@pytest.mark.asyncio
+async def test_permanent_telegram_delivery_error_waits_until_challenge_expiry(
+    monkeypatch,
+) -> None:
+    service = FakeService()
+    method = SendMessage(chat_id=12345, text="CAPTCHA")
+    bot = FakeBot(
+        send_exception=TelegramForbiddenError(
+            method=method, message="bot was blocked by the user"
+        )
+    )
+
+    async def stop_after_iteration(_delay: float) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "sleep", stop_after_iteration)
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_scheduler(bot, service, interval=1)
+
+    assert service.retry_delays == [__import__("datetime").timedelta(minutes=30)]
+
+
+@pytest.mark.asyncio
+async def test_telegram_retry_after_is_respected_for_captcha_delivery(
+    monkeypatch,
+) -> None:
+    service = FakeService()
+    method = SendMessage(chat_id=12345, text="CAPTCHA")
+    bot = FakeBot(
+        send_exception=TelegramRetryAfter(
+            method=method, message="Too Many Requests", retry_after=17
+        )
+    )
+
+    async def stop_after_iteration(_delay: float) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "sleep", stop_after_iteration)
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_scheduler(bot, service, interval=1)
+
+    assert service.retry_delays == [__import__("datetime").timedelta(seconds=17)]
