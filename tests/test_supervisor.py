@@ -5,6 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from tg_system.supervisor.lock import (
+    SupervisorAlreadyRunningError,
+    SupervisorInstanceLock,
+)
 from tg_system.supervisor.manager import ProcessManager
 from tg_system.supervisor.registry import ProcessDefinition, default_registry
 
@@ -209,3 +213,20 @@ async def test_admin_stop_is_not_blocked_by_restart_backoff(database, monkeypatc
     assert manager._items["companion"].state == "stopped"
     assert not spawned
     await manager.close()
+
+
+
+def test_supervisor_instance_lock_rejects_second_owner_and_releases(tmp_path):
+    database_path = tmp_path / "data.sqlite3"
+    first = SupervisorInstanceLock(database_path)
+    second = SupervisorInstanceLock(database_path)
+
+    first.acquire()
+    try:
+        with pytest.raises(SupervisorAlreadyRunningError, match="already owns"):
+            second.acquire()
+    finally:
+        first.release()
+
+    second.acquire()
+    second.release()
