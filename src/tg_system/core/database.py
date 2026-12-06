@@ -191,6 +191,18 @@ class Database:
             return
 
         self._path.parent.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt":
+            try:
+                descriptor = os.open(
+                    self._path,
+                    os.O_CREAT | os.O_EXCL | os.O_RDWR,
+                    0o600,
+                )
+            except FileExistsError:
+                os.chmod(self._path, 0o600)
+            else:
+                os.close(descriptor)
+
         connection = await aiosqlite.connect(
             self._path,
             timeout=self._busy_timeout_ms / 1000,
@@ -201,6 +213,11 @@ class Database:
             await connection.execute("PRAGMA foreign_keys = ON")
             await connection.execute(f"PRAGMA busy_timeout = {self._busy_timeout_ms}")
             await self._enable_wal_with_retry(connection)
+            if os.name != "nt":
+                for suffix in ("-wal", "-shm"):
+                    sidecar = Path(f"{self._path}{suffix}")
+                    if sidecar.exists():
+                        os.chmod(sidecar, 0o600)
             await connection.execute("PRAGMA synchronous = NORMAL")
             await connection.commit()
             self._connection = connection
