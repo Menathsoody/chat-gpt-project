@@ -1,0 +1,120 @@
+"""Tests for the shared anti-spam guard and its CAPTCHA exception."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from tg_system.core.access import AccessService
+from tg_system.core.database import Database
+from tg_system.core.spam_guard import SPAM_BLOCK_REASON, SpamGuard
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.value = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.value
+
+    def advance(self, **kwargs: float) -> None:
+        self.value += timedelta(**kwargs)
+
+
+@pytest.mark.asyncio
+async def test_ten_messages_across_bots_block_companion_and_anonymous_not_captcha(
+    database,
+) -> None:
+    clock = Clock()
+    guard = SpamGuard(database, now=clock)
+    access = AccessService(database)
+    await access.add_to_whitelist(10101, ("anonymous", "captcha"))
+
+    for index in range(9):
+        bot_name = "companion" if index % 2 == 0 else "anonymous"
+        assert await guard.check(10101, bot_name) == "allowed"
+
+    assert await guard.check(10101, "companion") == "newly_blocked"
+    assert await guard.check(10101, "anonymous") == "blocked"
+    assert not await access.can_use(10101, "companion")
+    assert not await access.can_use(10101, "anonymous")
+    assert await access.can_use(10101, "captcha")
+
+    blocks = await database.fetch_all(
+        """SELECT bot_name, reason, expires_at FROM user_blocks
+           WHERE telegram_id = ? ORDER BY bot_name""",
+        (10101,),
+    )
+    assert [row["bot_name"] for row in blocks] == ["anonymous", "companion"]
+    assert all(row["reason"] == SPAM_BLOCK_REASON for row in blocks)
+    assert all(row["expires_at"] == (clock() + timedelta(minutes=30)).isoformat()
+               for row in blocks)
+
+    clock.advance(minutes=31)
+    assert await guard.check(10101, "companion") == "allowed"
+    assert await access.can_use(10101, "companion")
+
+
+@pytest.mark.asyncio
+async def test_spam_window_expires_old_events(database) -> None:
+    clock = Clock()
+    guard = SpamGuard(database, now=clock)
+    for _ in range(9):
+        assert await guard.check(20202, "companion") == "allowed"
+
+    clock.advance(seconds=2.1)
+    assert await guard.check(20202, "companion") == "allowed"
+
+    row = await database.fetch_one(
+        "SELECT COUNT(*) AS total FROM spam_events WHERE telegram_id = ?",
+        (20202,),
+    )
+    assert row["total"] == 1
+
+
+@pytest.mark.asyncio
+async def test_concurrent_checks_across_connections_create_one_block(tmp_path, database) -> None:
+    second_database = Database(database.path)
+    await second_database.open()
+    try:
+        first_guard = SpamGuard(database)
+        second_guard = SpamGuard(second_database)
+        guards = [first_guard, second_guard] * 10
+
+        results = await asyncio.gather(*(
+            guard.check(30303, "companion" if index % 2 == 0 else "anonymous")
+            for index, guard in enumerate(guards)
+        ))
+
+        assert results.count("newly_blocked") == 1
+        assert results.count("allowed") == 9
+        assert results.count("blocked") == 10
+        rows = await database.fetch_all(
+            "SELECT bot_name FROM user_blocks WHERE telegram_id = ?",
+            (30303,),
+        )
+        assert {row["bot_name"] for row in rows} == {"companion", "anonymous"}
+    finally:
+        await second_database.close()
+
+
+@pytest.mark.asyncio
+async def test_manually_blocked_user_does_not_accumulate_spam_events(database) -> None:
+    access = AccessService(database)
+    await access.set_block(40404, "companion", "manual block")
+    guard = SpamGuard(database)
+
+    assert await guard.check(40404, "companion") == "forbidden"
+    row = await database.fetch_one(
+        "SELECT COUNT(*) AS total FROM spam_events WHERE telegram_id = ?",
+        (40404,),
+    )
+    assert row["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_spam_guard_explicitly_rejects_captcha(database) -> None:
+    guard = SpamGuard(database)
+
+    with pytest.raises(ValueError, match="only for Companion and Anonymous"):
+        await guard.check(50505, "captcha")
