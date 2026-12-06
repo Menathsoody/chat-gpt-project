@@ -1,5 +1,6 @@
 """Tests for debounced activity session tracking."""
 
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -27,7 +28,7 @@ async def test_touch_creates_session_and_debounces_writes(database) -> None:
 async def test_touch_after_heartbeat_updates_same_session(database) -> None:
     tracker = ActivityTracker(database, "anonymous", heartbeat_seconds=300)
     await tracker.touch(456)
-    tracker._last_persisted[456] = datetime.now(UTC) - timedelta(minutes=10)
+    tracker._last_persisted[456] = time.monotonic() - 600
     await tracker.touch(456)
 
     rows = await database.fetch_all(
