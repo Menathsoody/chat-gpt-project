@@ -295,3 +295,47 @@ async def test_stop_requested_during_restart_runs_after_restart(database, monkey
     assert result.state == "stopped"
     assert item.process is None
     await manager.close()
+
+
+
+@pytest.mark.asyncio
+async def test_cancelled_stop_kills_child_and_clears_manager_state(database):
+    manager = ProcessManager(
+        database, default_registry(), project_root=Path.cwd(), stop_timeout=10
+    )
+    entered_wait = asyncio.Event()
+    never_finish = asyncio.Event()
+
+    class FakeProcess:
+        pid = 9876
+        returncode = None
+        killed = False
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            self.killed = True
+            self.returncode = -9
+
+        async def wait(self):
+            entered_wait.set()
+            await never_finish.wait()
+            return self.returncode
+
+    process = FakeProcess()
+    item = manager._items["captcha"]
+    item.process = process
+    item.state = "running"
+
+    stopping = asyncio.create_task(manager.stop("captcha"))
+    await asyncio.wait_for(entered_wait.wait(), timeout=1)
+    stopping.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(stopping, timeout=1)
+
+    assert process.killed
+    assert item.process is None
+    assert item.expected_stop is False
+    assert item.state == "stopped"
+    await manager.close()
