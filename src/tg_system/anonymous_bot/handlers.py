@@ -10,6 +10,7 @@ from aiogram.types import Message
 from tg_system.anonymous_bot.service import AnonymousService
 from tg_system.core.activity import ActivityTracker
 from tg_system.core.database import Database
+from tg_system.core.spam_guard import SpamGuard
 
 logger = logging.getLogger(__name__)
 
@@ -52,10 +53,25 @@ def build_router(
     activity: ActivityTracker,
 ) -> Router:
     router = Router(name="anonymous")
+    spam_guard = SpamGuard(database)
+
+    async def enforce_spam_limit(message: Message) -> bool:
+        if message.from_user is None:
+            return False
+        status = await spam_guard.check(message.from_user.id, "anonymous")
+        if status == "newly_blocked":
+            await message.answer(
+                "Слишком много сообщений. Доступ к Companion и Anonymous "
+                "заблокирован на 30 минут."
+            )
+            return False
+        return status != "blocked"
 
     @router.message(CommandStart())
     async def start(message: Message) -> None:
         if message.from_user is None or message.chat.type != "private":
+            return
+        if not await enforce_spam_limit(message):
             return
         if not await service.register(message.from_user.id):
             await message.answer("Доступ к анонимному обмену не разрешён. Обратись к владельцу.")
@@ -70,6 +86,8 @@ def build_router(
     @router.message()
     async def relay(message: Message, bot: Bot) -> None:
         if message.from_user is None or message.chat.type != "private":
+            return
+        if not await enforce_spam_limit(message):
             return
         if message.text is None:
             await message.answer("Пока поддерживаются только текстовые сообщения.")
