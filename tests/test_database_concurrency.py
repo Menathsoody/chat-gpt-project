@@ -20,7 +20,9 @@ async def test_two_connections_can_initialize_same_file(tmp_path):
         second_versions = await second.fetch_all(
             "SELECT version FROM schema_migrations ORDER BY version"
         )
-        assert [row["version"] for row in first_versions] == [1]
-        assert [row["version"] for row in second_versions] == [1]
+
+        expected_versions = [1, 2, 3]
+        assert [row["version"] for row in first_versions] == expected_versions
+        assert [row["version"] for row in second_versions] == expected_versions
     finally:
         await asyncio.gather(first.close(), second.close())
