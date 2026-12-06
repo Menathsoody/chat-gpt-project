@@ -50,6 +50,7 @@ def build_router(
             return None
         return state
 
+    @router.message(Command("create_lobby"), owner_filter)
     @router.message(Command("invite"), owner_filter)
     async def invite(message: Message, command: CommandObject) -> None:
         raw = (command.args or "").strip()
