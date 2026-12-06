@@ -20,7 +20,7 @@ def default_registry() -> dict[str, ProcessDefinition]:
     """Return the four independently managed Telegram bot applications."""
     definitions = (
         ProcessDefinition("blackjack", "tg_system.blackjack_bot"),
-        ProcessDefinition("companion", "tg_system.ai_companion_bot"),
+        ProcessDefinition("companion", "tg_system.ai_companion"),
         ProcessDefinition("anonymous", "tg_system.anonymous_bot"),
         ProcessDefinition("captcha", "tg_system.captcha_bot"),
     )
