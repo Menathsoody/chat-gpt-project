@@ -112,6 +112,11 @@ class Settings(BaseSettings):
     def validate_managed_server_address(self) -> "Settings":
         parsed = urlsplit(self.companion_api_base_url)
         if self.companion_server_mode == "managed":
+            if not _is_loopback_host(self.companion_server_host):
+                raise ValueError(
+                    "Managed llama-server must bind to a loopback address; use "
+                    "external mode with HTTPS for a remote server"
+                )
             actual_port = parsed.port or (443 if parsed.scheme == "https" else 80)
             address_mismatch = parsed.hostname != self.companion_server_host
             port_mismatch = actual_port != self.companion_server_port
@@ -130,13 +135,17 @@ class Settings(BaseSettings):
                 )
 
         hosts = [parsed.hostname or ""]
-        if self.companion_server_mode == "managed":
-            hosts.append(self.companion_server_host)
-        if any(not _is_loopback_host(host) for host in hosts) and not self.companion_api_key:
-            raise ValueError(
-                "TG_SYSTEM_COMPANION_API_KEY is required when the llama.cpp API "
-                "uses a non-loopback network address"
-            )
+        if any(not _is_loopback_host(host) for host in hosts):
+            if not self.companion_api_key:
+                raise ValueError(
+                    "TG_SYSTEM_COMPANION_API_KEY is required when the llama.cpp API "
+                    "uses a non-loopback network address"
+                )
+            if parsed.scheme != "https":
+                raise ValueError(
+                    "HTTPS is required when the llama.cpp API uses a non-loopback "
+                    "network address; do not send bearer keys over plain HTTP"
+                )
         return self
 
 
