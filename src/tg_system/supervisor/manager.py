@@ -441,13 +441,25 @@ class ProcessManager:
             return
         try:
             children = psutil.Process(process.pid).children(recursive=True)
+        except psutil.NoSuchProcess:
+            return
         except psutil.Error:
+            logger.exception(
+                "Could not inspect descendant tree for %s",
+                item.definition.name,
+            )
             return
         for child in children:
             try:
                 item.descendants[child.pid] = child.create_time()
-            except psutil.Error:
+            except psutil.NoSuchProcess:
                 continue
+            except psutil.Error:
+                logger.exception(
+                    "Could not record descendant PID %s for %s",
+                    child.pid,
+                    item.definition.name,
+                )
 
     async def _terminate_descendants(self, item: _ManagedProcess) -> bool:
         descendants = item.descendants
