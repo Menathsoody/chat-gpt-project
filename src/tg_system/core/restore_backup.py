@@ -4,6 +4,7 @@ Stop every application process that can access the database before running this 
 """
 
 import argparse
+from contextlib import closing
 import logging
 import os
 import sqlite3
@@ -74,7 +75,7 @@ def restore_database(backup_path: Path, database_path: Path) -> Path | None:
     safety_copy: Path | None = None
 
     try:
-        with _connect_readonly(backup_path) as source:
+        with closing(_connect_readonly(backup_path)) as source:
             _verify_database(source, label="Backup")
             _copy_database(source, temporary)
 
