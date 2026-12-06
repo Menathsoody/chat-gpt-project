@@ -151,7 +151,8 @@ class ProcessManager:
         for name in self._registry:
             try:
                 await self.stop(name)
-            except (ProcessLookupError, OSError):
+            except Exception:
+                # A database/logging failure must not prevent cleanup of later children.
                 logger.exception("Could not stop managed process %s", name)
 
     async def monitor_once(self) -> None:
