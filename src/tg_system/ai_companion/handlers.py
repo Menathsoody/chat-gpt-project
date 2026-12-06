@@ -13,6 +13,26 @@ from tg_system.core.spam_guard import SpamGuard
 logger = logging.getLogger(__name__)
 
 
+def split_telegram_text(text: str, *, limit: int = 4000) -> list[str]:
+    """Split text by Telegram's UTF-16 code-unit limit without cutting code points."""
+    if limit <= 0:
+        raise ValueError("limit must be positive")
+    chunks: list[str] = []
+    current: list[str] = []
+    current_units = 0
+    for character in text:
+        units = 2 if ord(character) > 0xFFFF else 1
+        if current and current_units + units > limit:
+            chunks.append("".join(current))
+            current = []
+            current_units = 0
+        current.append(character)
+        current_units += units
+    if current:
+        chunks.append("".join(current))
+    return chunks
+
+
 def build_router(
     service: CompanionService,
     activity: ActivityTracker,
@@ -65,8 +85,7 @@ def build_router(
             logger.exception("Companion request failed for telegram_id=%s", message.from_user.id)
             await message.answer("Не удалось получить ответ от модели. Попробуй позже.")
         else:
-            # Telegram messages are limited to 4096 characters.
-            for offset in range(0, len(answer), 4000):
-                await message.answer(answer[offset:offset + 4000])
+            for chunk in split_telegram_text(answer):
+                await message.answer(chunk)
 
     return router
