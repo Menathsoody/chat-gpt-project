@@ -21,10 +21,17 @@ MAX_TELEGRAM_ID = 9_223_372_036_854_775_807
 
 
 def _parse_telegram_id(value: str) -> int | None:
-    if not value.isdigit():
+    if not value.isascii() or not value.isdecimal():
         return None
     telegram_id = int(value)
     return telegram_id if 0 < telegram_id <= MAX_TELEGRAM_ID else None
+
+
+def _parse_anonymous_log_limit(value: str) -> int | None:
+    if not value.isascii() or not value.isdecimal():
+        return None
+    limit = int(value)
+    return limit if 1 <= limit <= 100 else None
 
 
 def _owner_only(owner_id: int):
@@ -293,13 +300,14 @@ def build_router(
     @router.message(Command("anonymous_logs"), owner_filter)
     async def anonymous_logs(message: Message, command: CommandObject) -> None:
         raw_limit = (command.args or "20").strip()
-        if not raw_limit.isdigit() or not 1 <= int(raw_limit) <= 100:
+        limit = _parse_anonymous_log_limit(raw_limit)
+        if limit is None:
             await message.answer("Формат: /anonymous_logs [количество от 1 до 100]")
             return
         rows = await database.fetch_all(
             """SELECT id, author_telegram_id, text, created_at, reply_to_message_id
                FROM anonymous_messages ORDER BY id DESC LIMIT ?""",
-            (int(raw_limit),),
+            (limit,),
         )
         if not rows:
             await message.answer("Анонимных сообщений пока нет.")
