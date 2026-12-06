@@ -6,7 +6,7 @@
 
 ## Текущее состояние
 
-Созданы общая конфигурация, логирование, SQLite-слой с миграциями, Process Supervisor и начальная реализация Admin Bot. Остальные четыре пользовательских бота пока находятся на следующих этапах разработки.
+Созданы общая конфигурация, логирование, SQLite-слой с миграциями, Process Supervisor, начальная реализация Admin Bot и CAPTCHA Challenge Bot. Anonymous Bot и AI Companion пока не реализованы.
 
 ## Установка
 
@@ -86,3 +86,16 @@ python -m tg_system.supervisor
 ```
 
 Process start/stop/restart commands are queued in SQLite and handled by Supervisor.
+
+
+## CAPTCHA Challenge Bot
+
+CAPTCHA Challenge реализован как отдельный асинхронный процесс:
+
+```bash
+python -m tg_system.captcha_bot
+```
+
+Пользователь должен быть добавлен владельцем в whitelist через Admin Bot. После первого `/start` задание назначается через случайные 5–8 часов. Каждое задание действует 30 минут, допускает повторные попытки и начисляет ровно один балл за правильный ответ. После успеха или истечения срока следующий интервал отсчитывается заново. Состояние и баллы сохраняются в SQLite и переживают перезапуск процесса.
+
+Supervisor может запускать CAPTCHA Bot командой `/startbot captcha`, если в окружении настроен `TG_SYSTEM_CAPTCHA_BOT_TOKEN`.
