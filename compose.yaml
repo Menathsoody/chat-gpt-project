@@ -13,6 +13,7 @@ services:
     volumes:
       - tg_system_data:/app/data
       - ./backups:/backups:ro
+      - ./config:/app/config:ro
       - ./models:/models:ro
       - ./llama.cpp:/opt/llama.cpp:ro
     extra_hosts:
