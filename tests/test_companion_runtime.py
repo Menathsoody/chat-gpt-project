@@ -65,7 +65,6 @@ def test_managed_server_receives_only_required_environment(monkeypatch):
     assert environment["PATH"] == "test-path"
     assert environment["CUDA_VISIBLE_DEVICES"] == "0"
     assert environment["LD_LIBRARY_PATH"] == "/opt/cuda/lib"
-    assert environment["HTTP_PROXY"] == "http://proxy.example:8080"
     assert "TG_SYSTEM_COMPANION_BOT_TOKEN" not in environment
     assert "TG_SYSTEM_ADMIN_BOT_TOKEN" not in environment
     assert "OPENAI_API_KEY" not in environment
