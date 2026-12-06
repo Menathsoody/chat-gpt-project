@@ -1,4 +1,5 @@
 """Centralized environment-based application configuration."""
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -104,5 +105,12 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    """Return one cached settings instance per process."""
+    """Return one cached settings instance per process.
+
+    Supervisor-managed child processes set TG_SYSTEM_DISABLE_DOTENV=1 because
+    their filtered environment is authoritative and the shared .env file may
+    contain secrets belonging to sibling applications.
+    """
+    if os.getenv("TG_SYSTEM_DISABLE_DOTENV") == "1":
+        return Settings(_env_file=None)
     return Settings()
