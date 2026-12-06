@@ -350,7 +350,8 @@ async def test_active_captcha_allows_unlimited_incorrect_attempts(database) -> N
     assert await service.register(90909)
     clock.advance(hours=5)
     challenge = await service.activate_due(90909)
-    assert challenge == (42, challenge[1]) if challenge is not None else False
+    assert challenge is not None
+    assert challenge[0] == 42
 
     for _ in range(25):
         assert (await service.answer(90909, "41"))["status"] == "incorrect"
