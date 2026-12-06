@@ -12,7 +12,9 @@ def test_transport_loggers_do_not_emit_debug_details(logger_name, monkeypatch) -
     root_logger = logging.getLogger()
     transport_logger = logging.getLogger(logger_name)
     original_root_level = root_logger.level
+    original_handlers = root_logger.handlers
     original_transport_level = transport_logger.level
+    monkeypatch.setattr(root_logger, "handlers", original_handlers.copy())
     monkeypatch.setattr(root_logger, "level", original_root_level)
     monkeypatch.setattr(transport_logger, "level", original_transport_level)
 
