@@ -123,7 +123,12 @@ def _terminate_tracked_descendants(descendants: dict[int, float]) -> None:
         except psutil.Error:
             continue
     if alive:
-        psutil.wait_procs(alive, timeout=1.0)
+        _gone, still_alive = psutil.wait_procs(alive, timeout=1.0)
+        if still_alive:
+            logger.error(
+                "Could not terminate tracked subprocesses: %s",
+                [process.pid for process in still_alive],
+            )
 
 
 class ProcessManager:
@@ -417,9 +422,17 @@ class ProcessManager:
 
     async def _terminate_descendants(self, item: _ManagedProcess) -> None:
         descendants = item.descendants
-        item.descendants = {}
-        if descendants:
+        if not descendants:
+            return
+        try:
             await asyncio.to_thread(_terminate_tracked_descendants, descendants)
+        except Exception:
+            logger.exception(
+                "Could not clean tracked subprocesses for %s",
+                item.definition.name,
+            )
+            return
+        item.descendants = {}
 
     async def _spawn(self, item: _ManagedProcess, *, is_restart: bool) -> None:
         process = item.process
