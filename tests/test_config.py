@@ -8,7 +8,8 @@ from tg_system.core.config import Settings, get_settings
 
 def test_empty_tokens_are_treated_as_unset():
     settings = Settings(_env_file=None, admin_bot_token="   ")
-    assert settings.admin_bot_token is None\n    assert Settings(_env_file=None, blackjack_bot_token="  ").blackjack_bot_token is None
+    assert settings.admin_bot_token is None
+    assert Settings(_env_file=None, blackjack_bot_token="  ").blackjack_bot_token is None
 
 
 def test_invalid_sqlite_timeout_is_rejected():
