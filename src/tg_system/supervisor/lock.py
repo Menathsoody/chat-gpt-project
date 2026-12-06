@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 from pathlib import Path
 from typing import BinaryIO
@@ -45,9 +46,16 @@ class SupervisorInstanceLock:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             handle.close()
-            raise SupervisorAlreadyRunningError(
-                "Another Supervisor instance already owns this database"
-            ) from exc
+            contention_errnos = {errno.EACCES, errno.EAGAIN, errno.EDEADLK}
+            contention_winerrors = {33, 36}
+            if (
+                exc.errno in contention_errnos
+                or getattr(exc, "winerror", None) in contention_winerrors
+            ):
+                raise SupervisorAlreadyRunningError(
+                    "Another Supervisor instance already owns this database"
+                ) from exc
+            raise
         self._file = handle
 
     def release(self) -> None:
