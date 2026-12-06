@@ -97,7 +97,7 @@ Blackjack is an independent single-player game against three AI opponents:
 python -m tg_system.blackjack
 ```
 
-Only the owner can create a personal game lobby/invitation from the Blackjack bot with `/invite <telegram_id>`. The invited user must open the bot and run `/start`; no whitelist is used. Each invited player has one persisted solo game and can continue it with `/play` after a restart.
+Only the owner can create a personal game lobby/invitation from the Blackjack bot with `/create_lobby <telegram_id>` (the `/invite` alias is also available). The invited user must open the bot and run `/join` (or `/start`); no whitelist is used. Each invited player has one persisted solo game and can continue it with `/play` after a restart.
 
 The implemented confirmed mechanics are nine starting health points, three AI opponents, turn-based card drawing, leader-difference damage, bust damage above 21, and damage multipliers of ×1 for rounds 1–3, ×2 for rounds 4–6 and ×3 from round 7 onward. After losing health, while below the four-item inventory limit, the player chooses one of two randomly offered items. The four items are Syringe (+2 health), Dice (draw two cards and choose one), Cheater (force an opponent to draw one card), and Scissors (remove one of the player's cards). Items are consumed when used and can repeat in the inventory.
 
