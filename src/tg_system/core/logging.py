@@ -11,6 +11,11 @@ def configure_logging(level: str = "INFO") -> None:
 
     root_logger = logging.getLogger()
     root_logger.setLevel(numeric_level)
+
+    # Transport debug logs can include request URLs or headers. Keep them quiet
+    # even when application-level DEBUG logging is enabled.
+    for logger_name in ("aiohttp", "httpx", "httpcore"):
+        logging.getLogger(logger_name).setLevel(logging.WARNING)
     if root_logger.handlers:
         return
 
