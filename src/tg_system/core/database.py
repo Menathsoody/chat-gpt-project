@@ -122,7 +122,7 @@ class Database:
         logger.info("Database connection closed")
 
     async def apply_migrations(self) -> None:
-        """Apply each unapplied migration in its own immediate transaction."""
+        """Apply unapplied migrations with a cross-process write lock."""
         connection = self._require_connection()
 
         async with self._lock:
@@ -134,19 +134,21 @@ class Database:
             )
             await connection.commit()
 
-            cursor = await connection.execute(
-                "SELECT version FROM schema_migrations ORDER BY version"
-            )
-            rows = await cursor.fetchall()
-            await cursor.close()
-            applied_versions = {int(row["version"]) for row in rows}
-
             for version, statements in _MIGRATIONS:
-                if version in applied_versions:
-                    continue
-
                 try:
+                    # BEGIN IMMEDIATE serializes migration runners in other processes.
                     await connection.execute("BEGIN IMMEDIATE")
+                    cursor = await connection.execute(
+                        "SELECT 1 FROM schema_migrations WHERE version = ?",
+                        (version,),
+                    )
+                    already_applied = await cursor.fetchone() is not None
+                    await cursor.close()
+
+                    if already_applied:
+                        await connection.commit()
+                        continue
+
                     for statement in statements:
                         await connection.execute(statement)
                     await connection.execute(
@@ -169,10 +171,12 @@ class Database:
         connection = self._require_connection()
         async with self._lock:
             cursor = await connection.execute(query, parameters)
-            row_count = cursor.rowcount
-            await cursor.close()
-            await connection.commit()
-            return row_count
+            try:
+                row_count = cursor.rowcount
+                await connection.commit()
+                return row_count
+            finally:
+                await cursor.close()
 
     async def fetch_one(
         self,
@@ -183,9 +187,10 @@ class Database:
         connection = self._require_connection()
         async with self._lock:
             cursor = await connection.execute(query, parameters)
-            row = await cursor.fetchone()
-            await cursor.close()
-            return row
+            try:
+                return await cursor.fetchone()
+            finally:
+                await cursor.close()
 
     async def fetch_all(
         self,
@@ -196,9 +201,10 @@ class Database:
         connection = self._require_connection()
         async with self._lock:
             cursor = await connection.execute(query, parameters)
-            rows = await cursor.fetchall()
-            await cursor.close()
-            return rows
+            try:
+                return await cursor.fetchall()
+            finally:
+                await cursor.close()
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[aiosqlite.Connection]:
