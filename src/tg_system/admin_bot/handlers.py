@@ -1,7 +1,7 @@
 """Telegram handlers for the owner-only administration bot."""
 
 from datetime import UTC, datetime
-from aiogram import Bot, Router
+from aiogram import Router
 from aiogram.filters import Command
 from aiogram.filters.command import CommandObject
 from aiogram.types import Message
@@ -10,9 +10,7 @@ from tg_system.admin_bot.monitor import SystemMonitor
 from tg_system.core.access import AccessService, WHITELISTED_BOTS
 from tg_system.core.database import Database
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
-from tg_system.supervisor.registry import default_registry
 
-router = Router(name="admin")
 BOT_NAMES = ("blackjack", "companion", "anonymous", "captcha")
 
 
@@ -41,7 +39,7 @@ def build_router(
         await message.answer(
             "Панель управления экосистемой.\n"
             "Основные команды: /bots, /add, /remove, /check, /list, "
-            "/block, /unblock, /blocks, /scores, /pc."
+            "/block, /unblock, /blocks, /scores, /stats, /backup, /pc."
         )
 
     @router.message(Command("help"), owner_filter)
@@ -281,13 +279,15 @@ def build_router(
     async def backup(message: Message) -> None:
         destination = (
             database.path.parent / "backups" /
-            f"tg_system_{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.sqlite3"
+            f"tg_system_{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.sqlite3"
         )
         try:
             saved = await database.backup_to(destination)
         except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Admin Bot backup failed")
             await message.answer("Не удалось создать или проверить резервную копию. Подробности в журнале.")
-            raise
+            return
         await message.answer(f"Резервная копия создана и проверена: {saved.name}")
 
     @router.message(Command("pc"), owner_filter)
