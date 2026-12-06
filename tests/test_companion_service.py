@@ -145,11 +145,11 @@ async def test_companion_shutdown_rejects_queued_requests(database, tmp_path):
     active = asyncio.create_task(service.ask(10005, "active"))
     await asyncio.wait_for(entered.wait(), timeout=1)
     queued = asyncio.create_task(service.ask(10006, "queued"))
-    for _ in range(100):
-        if service._queue.qsize() == 1:
-            break
-        await asyncio.sleep(0)
-    assert service._queue.qsize() == 1
+    async def wait_until_queued():
+        while service._queue.qsize() != 1:
+            await asyncio.sleep(0.001)
+
+    await asyncio.wait_for(wait_until_queued(), timeout=1)
 
     await asyncio.wait_for(service.close(), timeout=1)
     for task in (active, queued):
