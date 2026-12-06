@@ -1,0 +1,68 @@
+"""Tests for CAPTCHA scheduling and idempotent scoring."""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from tg_system.captcha_bot.service import CaptchaService
+from tg_system.core.access import AccessService
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.value = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.value
+
+    def advance(self, **kwargs: int) -> None:
+        self.value += timedelta(**kwargs)
+
+
+@pytest.mark.asyncio
+async def test_challenge_is_scheduled_and_score_is_awarded_once(database) -> None:
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: low, now=clock)
+    access = AccessService(database)
+    await access.add_to_whitelist(12345, ("captcha",))
+
+    assert await service.register(12345)
+    assert await service.due_user_ids() == []
+    clock.advance(hours=5)
+    assert await service.due_user_ids() == [12345]
+
+    challenge = await service.activate_due(12345)
+    assert challenge is not None
+    assert challenge[0] == 0
+    assert await service.activate_due(12345) is None
+
+    await service.set_task_message_id(12345, 987)
+    assert (await service.answer(12345, "wrong"))["status"] == "incorrect"
+    result = await service.answer(12345, "0")
+    assert result["status"] == "correct"
+    assert result["points"] == 1
+    assert result["message_id"] == 987
+    assert (await service.answer(12345, "0"))["status"] == "inactive"
+    assert await service.score(12345) == 1
+
+
+@pytest.mark.asyncio
+async def test_expired_challenge_does_not_award_points(database) -> None:
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: low, now=clock)
+    await AccessService(database).add_to_whitelist(22222, ("captcha",))
+    assert await service.register(22222)
+    clock.advance(hours=5)
+    assert await service.activate_due(22222) is not None
+    clock.advance(minutes=31)
+
+    result = await service.answer(22222, "0")
+    assert result["status"] == "expired"
+    assert await service.score(22222) == 0
+    assert await service.due_user_ids() == []
+
+
+@pytest.mark.asyncio
+async def test_non_whitelisted_user_cannot_register(database) -> None:
+    service = CaptchaService(database)
+    assert not await service.register(33333)
