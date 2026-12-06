@@ -8,10 +8,10 @@ from aiogram.exceptions import TelegramRetryAfter
 from aiogram.methods import SendMessage
 
 from tg_system.anonymous_bot.handlers import (
-    _SendPacer,
     _deliver_to_recipient_cancellation_safe,
     _record_delivery_with_retry,
     _send_message_with_rate_limit_retry,
+    _SendPacer,
 )
 
 
