@@ -173,6 +173,16 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
             ON spam_events (received_at)""",
     )),
 
+    (10, (
+        """CREATE TABLE companion_server_status (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            mode TEXT NOT NULL CHECK (mode IN ('external', 'managed')),
+            model TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('available', 'unavailable')),
+            checked_at TEXT NOT NULL,
+            detail TEXT
+        )""",
+    )),
     (9, (
         """CREATE TABLE blackjack_invites (
             telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
