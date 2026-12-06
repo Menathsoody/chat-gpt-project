@@ -63,8 +63,11 @@ async def process_status_lines(database: Database) -> list[str]:
             state = "остановлен"
         else:
             state = "последнее событие — авария; восстановление проверяет Supervisor"
+        current_pid = (
+            row["started_pid"] if latest_event in {"started", "restarted"} else None
+        )
         lines.append(
-            f"• {name}: {state}; PID: {row['started_pid'] or '—'}; "
+            f"• {name}: {state}; PID: {current_pid or '—'}; "
             f"запуск: {row['started_at'] or '—'}; "
             f"последняя авария: {row['crashed_at'] or 'не было'}"
         )
@@ -119,7 +122,7 @@ def build_router(
         command_id = await command_queue.enqueue(name, action)
         await message.answer(
             f"Команда {action} для {name} принята.\nID: {command_id[:12]}\n"
-            "Результат появится после обработки Supervisor."
+            "Текущее состояние можно проверить командой /bots."
         )
 
     @router.message(Command("startbot"), owner_filter)
