@@ -680,3 +680,50 @@ async def test_processing_command_is_retried_after_finish_write_failure(
     assert second["error"] is None
     assert action_calls == 2
     await manager.close()
+
+
+
+@pytest.mark.asyncio
+async def test_stop_reports_terminate_permission_error_and_keeps_process(
+    database, monkeypatch
+):
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+
+    class Process:
+        pid = 123456
+        returncode = None
+
+        def terminate(self):
+            if self.returncode is None and not getattr(self, "allow_terminate", False):
+                raise PermissionError("termination denied")
+
+        async def wait(self):
+            self.returncode = 0
+            return 0
+
+    process = Process()
+
+    async def spawn(*_args, **_kwargs):
+        return process
+
+    async def cleanup(_item):
+        return True
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(manager, "_terminate_descendants", cleanup)
+
+    assert (await manager.start("captcha")).state == "running"
+    failed = await manager.stop("captcha")
+
+    assert failed.state == "failed"
+    assert failed.pid == process.pid
+    assert "termination denied" in failed.last_error
+    assert manager._items["captcha"].process is process
+    assert manager._items["captcha"].expected_stop
+
+    process.allow_terminate = True
+    stopped = await manager.stop("captcha")
+    assert stopped.state == "stopped"
+    assert stopped.pid is None
+    assert manager._items["captcha"].process is None
+    await manager.close()
