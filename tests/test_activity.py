@@ -151,3 +151,43 @@ async def test_close_handles_clock_rollback_without_invalid_end_time(database) -
     )
     assert row is not None
     assert row["ended_at"] == row["started_at"]
+
+
+
+@pytest.mark.asyncio
+async def test_activity_debounce_uses_monotonic_clock_not_wall_clock(
+    database, monkeypatch
+) -> None:
+    wall_times = [
+        datetime(2026, 12, 6, 12, 0, tzinfo=UTC),
+        datetime(2026, 12, 6, 11, 0, tzinfo=UTC),
+    ]
+
+    class FakeDateTime:
+        @staticmethod
+        def now(_tz):
+            return wall_times.pop(0)
+
+    monotonic_values = iter((100.0, 401.0))
+    monkeypatch.setattr("tg_system.core.activity.datetime", FakeDateTime)
+    tracker = ActivityTracker(
+        database,
+        "companion",
+        heartbeat_seconds=300,
+        monotonic=lambda: next(monotonic_values),
+    )
+
+    await tracker.touch(910)
+    await tracker.touch(910)
+
+    assert tracker._last_persisted[910] == 401.0
+    rows = await database.fetch_all(
+        """SELECT started_at, last_seen_at FROM bot_activity
+           WHERE telegram_id = ? AND bot_name = 'companion'""",
+        (910,),
+    )
+    assert len(rows) == 1
+    assert rows[0]["started_at"] == "2026-12-06T12:00:00+00:00"
+    # Wall-clock rollback cannot move the persisted activity timestamp backwards.
+    assert rows[0]["last_seen_at"] == "2026-12-06T12:00:00+00:00"
+    await tracker.close()
