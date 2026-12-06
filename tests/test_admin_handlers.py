@@ -54,6 +54,7 @@ async def test_process_status_uses_live_lock_and_bounded_latest_event_history(da
         "• anonymous: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
         "• captcha: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
         "• blackjack: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
+        "llama.cpp: состояние пока неизвестно (Companion ещё не передал проверку).",
     ]
 
 
