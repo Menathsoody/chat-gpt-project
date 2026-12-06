@@ -8,12 +8,14 @@ import logging
 import os
 import sqlite3
 import tempfile
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 from tg_system.core.config import get_settings
+from tg_system.core.bot_lock import BotInstanceLock
 from tg_system.core.database import _MIGRATIONS
+from tg_system.supervisor.lock import SupervisorAlreadyRunningError, SupervisorInstanceLock
 
 logger = logging.getLogger(__name__)
 _LATEST_SCHEMA_VERSION = _MIGRATIONS[-1][0]
@@ -46,7 +48,7 @@ def _expected_schema_objects() -> dict[tuple[str, str], str]:
             )
         rows = expected.execute(
             """SELECT type, name, sql FROM sqlite_master
-               WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%'"""
+               WHERE type IN ('table', 'index', 'view', 'trigger') AND name NOT LIKE 'sqlite_%'"""
         ).fetchall()
     return {
         (str(kind), str(name)): _normalized_schema_sql(str(sql))
@@ -83,19 +85,49 @@ def _verify_database(connection: sqlite3.Connection, *, label: str) -> None:
         (str(kind), str(name)): _normalized_schema_sql(str(sql))
         for kind, name, sql in connection.execute(
             """SELECT type, name, sql FROM sqlite_master
-               WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%'"""
+               WHERE type IN ('table', 'index', 'view', 'trigger') AND name NOT LIKE 'sqlite_%'"""
         ).fetchall()
         if sql is not None
     }
-    for object_key, expected_sql in _expected_schema_objects().items():
-        actual_sql = actual_objects.get(object_key)
-        if actual_sql != expected_sql:
-            kind, name = object_key
-            raise RuntimeError(
-                f"{label} schema object {kind} {name!r} is missing or differs "
-                "from the supported schema"
-            )
+    expected_objects = _expected_schema_objects()
+    if actual_objects != expected_objects:
+        unexpected = sorted(set(actual_objects) - set(expected_objects))
+        missing_or_changed = sorted(
+            key for key, expected_sql in expected_objects.items()
+            if actual_objects.get(key) != expected_sql
+        )
+        details = []
+        if unexpected:
+            details.append(f"unexpected objects: {unexpected!r}")
+        if missing_or_changed:
+            details.append(f"missing or changed objects: {missing_or_changed!r}")
+        raise RuntimeError(
+            f"{label} schema differs from the supported schema ({'; '.join(details)})"
+        )
 
+
+@contextmanager
+def _exclusive_process_locks(database_path: Path):
+    """Prevent the Supervisor and supported bots from starting during restore."""
+    with ExitStack() as held:
+        supervisor_lock = SupervisorInstanceLock(database_path)
+        try:
+            supervisor_lock.acquire()
+        except SupervisorAlreadyRunningError as exc:
+            raise RuntimeError(
+                "Cannot restore while Supervisor is running; stop all services first"
+            ) from exc
+        held.callback(supervisor_lock.release)
+
+        for bot_name in ("companion", "anonymous", "captcha"):
+            bot_lock = BotInstanceLock(database_path, bot_name)
+            if not bot_lock.try_acquire():
+                raise RuntimeError(
+                    f"Cannot restore while bot {bot_name!r} is running; "
+                    "stop all services first"
+                )
+            held.callback(bot_lock.release)
+        yield
 
 def _copy_database(source: sqlite3.Connection, destination: Path) -> None:
     target = sqlite3.connect(destination)
@@ -120,54 +152,55 @@ def restore_database(backup_path: Path, database_path: Path) -> Path | None:
         raise ValueError("Backup and destination database must be different files")
 
     database_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary_name = tempfile.mkstemp(
-        prefix=f".{database_path.name}.restore-",
-        suffix=".tmp",
-        dir=database_path.parent,
-    )
-    os.close(fd)
-    temporary = Path(temporary_name)
-    safety_copy: Path | None = None
-
-    try:
-        with closing(_connect_readonly(backup_path)) as source:
-            _verify_database(source, label="Backup")
-            _copy_database(source, temporary)
-
-        with closing(sqlite3.connect(temporary)) as restored:
-            _verify_database(restored, label="Restored temporary database")
-
-        if database_path.exists():
-            with closing(sqlite3.connect(database_path, timeout=5.0)) as current:
-                checkpoint = current.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-                if checkpoint is not None and checkpoint[0] != 0:
-                    raise RuntimeError(
-                        "Could not checkpoint the current database; "
-                        "another process may still be using it"
-                    )
-                _verify_database(current, label="Current database")
-
-                stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-                safety_copy = database_path.with_name(
-                    f"{database_path.name}.pre-restore-{stamp}"
-                )
-                _copy_database(current, safety_copy)
-
-            for suffix in ("-wal", "-shm"):
-                Path(f"{database_path}{suffix}").unlink(missing_ok=True)
-
-        os.replace(temporary, database_path)
-        logger.warning(
-            "Database restored from %s; pre-restore copy: %s",
-            backup_path.name,
-            safety_copy.name if safety_copy else "not created (destination did not exist)",
+    with _exclusive_process_locks(database_path):
+        fd, temporary_name = tempfile.mkstemp(
+            prefix=f".{database_path.name}.restore-",
+            suffix=".tmp",
+            dir=database_path.parent,
         )
-        return safety_copy
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
-    finally:
-        temporary.unlink(missing_ok=True)
+        os.close(fd)
+        temporary = Path(temporary_name)
+        safety_copy: Path | None = None
+    
+        try:
+            with closing(_connect_readonly(backup_path)) as source:
+                _verify_database(source, label="Backup")
+                _copy_database(source, temporary)
+    
+            with closing(sqlite3.connect(temporary)) as restored:
+                _verify_database(restored, label="Restored temporary database")
+    
+            if database_path.exists():
+                with closing(sqlite3.connect(database_path, timeout=5.0)) as current:
+                    checkpoint = current.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                    if checkpoint is not None and checkpoint[0] != 0:
+                        raise RuntimeError(
+                            "Could not checkpoint the current database; "
+                            "another process may still be using it"
+                        )
+                    _verify_database(current, label="Current database")
+    
+                    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+                    safety_copy = database_path.with_name(
+                        f"{database_path.name}.pre-restore-{stamp}"
+                    )
+                    _copy_database(current, safety_copy)
+    
+                for suffix in ("-wal", "-shm"):
+                    Path(f"{database_path}{suffix}").unlink(missing_ok=True)
+    
+            os.replace(temporary, database_path)
+            logger.warning(
+                "Database restored from %s; pre-restore copy: %s",
+                backup_path.name,
+                safety_copy.name if safety_copy else "not created (destination did not exist)",
+            )
+            return safety_copy
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def main() -> None:
