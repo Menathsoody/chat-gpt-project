@@ -1,5 +1,6 @@
 """Telegram handlers for anonymous private-chat messaging."""
 
+import asyncio
 import logging
 
 from aiogram import Bot, Router
@@ -11,6 +12,38 @@ from tg_system.core.activity import ActivityTracker
 from tg_system.core.database import Database
 
 logger = logging.getLogger(__name__)
+
+
+async def _record_delivery_with_retry(
+    service: AnonymousService,
+    message_id: int,
+    recipient_id: int,
+    telegram_message_id: int,
+) -> bool:
+    """Retry only the database mapping after Telegram has already delivered a copy."""
+    for attempt in range(3):
+        try:
+            await service.record_delivery(message_id, recipient_id, telegram_message_id)
+            return True
+        except Exception:
+            if attempt == 2:
+                logger.exception(
+                    "Anonymous copy was delivered but its reply mapping could not be saved: "
+                    "internal_message_id=%s recipient_id=%s telegram_message_id=%s",
+                    message_id,
+                    recipient_id,
+                    telegram_message_id,
+                )
+                return False
+            logger.warning(
+                "Retrying anonymous reply mapping persistence "
+                "(attempt=%s/3, internal_message_id=%s, recipient_id=%s)",
+                attempt + 2,
+                message_id,
+                recipient_id,
+            )
+            await asyncio.sleep(0.1 * (attempt + 1))
+    return False
 
 
 def build_router(
@@ -77,6 +110,7 @@ def build_router(
         message_id = int(result["message_id"])
         delivered = 0
         failed = 0
+        mapping_failed = 0
         for recipient in result["recipients"]:
             recipient_id = int(recipient["telegram_id"])
             try:
@@ -86,21 +120,36 @@ def build_router(
                     reply_to_message_id=recipient["reply_to_message_id"],
                     allow_sending_without_reply=True,
                 )
-                await service.record_delivery(message_id, recipient_id, sent.message_id)
-                delivered += 1
             except Exception:
                 failed += 1
                 logger.exception(
-                    "Anonymous delivery failed: internal_message_id=%s recipient_id=%s",
+                    "Anonymous Telegram delivery failed: internal_message_id=%s "
+                    "recipient_id=%s",
                     message_id,
                     recipient_id,
-                    exc_info=True,
                 )
+                continue
 
-        if failed:
+            delivered += 1
+            if not await _record_delivery_with_retry(
+                service, message_id, recipient_id, sent.message_id
+            ):
+                mapping_failed += 1
+
+        if failed or mapping_failed:
             logger.info(
-                "Anonymous message %s: delivered=%s failed=%s", message_id, delivered, failed
+                "Anonymous message %s: delivered=%s delivery_failed=%s mapping_failed=%s",
+                message_id,
+                delivered,
+                failed,
+                mapping_failed,
             )
-        await message.answer(f"Сообщение обработано. Получателей: {delivered}.")
+        response = f"Сообщение обработано. Получателей: {delivered}."
+        if mapping_failed:
+            response += (
+                f" Для {mapping_failed} получателей не удалось сохранить связь для Reply; "
+                "ответ на их копии может не распознаться."
+            )
+        await message.answer(response)
 
     return router
