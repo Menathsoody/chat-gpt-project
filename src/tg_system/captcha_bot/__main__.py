@@ -12,10 +12,14 @@ from tg_system.core.activity import ActivityTracker
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
-from tg_system.core.parent_guard import run_polling_with_parent_guard
+from tg_system.core.parent_guard import (
+    start_supervisor_parent_guard,
+    stop_supervisor_parent_guard,
+)
 
 
 async def _run() -> None:
+    parent_guard_task = start_supervisor_parent_guard()
     settings = get_settings()
     if not settings.captcha_bot_token:
         raise RuntimeError("TG_SYSTEM_CAPTCHA_BOT_TOKEN is required")
@@ -35,8 +39,7 @@ async def _run() -> None:
             run_scheduler(bot, service),
             name="captcha-scheduler",
         )
-        await run_polling_with_parent_guard(
-            dispatcher,
+        await dispatcher.start_polling(
             bot,
             allowed_updates=dispatcher.resolve_used_update_types(),
         )
@@ -57,6 +60,7 @@ async def _run() -> None:
                     if bot is not None:
                         await bot.session.close()
                 finally:
+        await stop_supervisor_parent_guard(parent_guard_task)
                     if database.is_open:
                         await database.close()
 
