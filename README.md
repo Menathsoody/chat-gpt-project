@@ -116,6 +116,10 @@ python -m tg_system.anonymous_bot
 
 Владелец может просматривать административные записи (Telegram ID автора и текст) через Admin Bot: `/anonymous_logs [1..100]`. Между участниками автор остаётся анонимным. На этом этапе поддерживаются текстовые сообщения; медиа и вложения не пересылаются.
 
+### Global anti-spam
+
+Companion and Anonymous share one anti-spam counter across both bots: 10 incoming messages within a rolling 2-second window create a 30-minute block for both Companion and Anonymous. The check includes commands and unsupported message types. Anonymous also keeps its separate one-message-per-minute sending limit. CAPTCHA is deliberately excluded from this anti-spam guard: users may make unlimited attempts during an active 30-minute challenge. The anti-spam event table stores only the recent rolling window and is cleaned as new messages arrive.
+
 Supervisor запускает процесс командой `/startbot anonymous`, если задан `TG_SYSTEM_ANONYMOUS_BOT_TOKEN`.
 
 
