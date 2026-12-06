@@ -183,3 +183,21 @@ async def test_anonymous_send_pacer_respects_per_chat_limit() -> None:
     started.append(loop.time())
 
     assert started[1] - started[0] >= 0.08
+
+
+
+@pytest.mark.asyncio
+async def test_anonymous_per_chat_wait_does_not_block_other_chats() -> None:
+    pacer = _SendPacer(interval_seconds=0, per_chat_interval_seconds=0.3)
+    await pacer.wait_turn(12345)
+    same_chat = asyncio.create_task(pacer.wait_turn(12345))
+    await asyncio.sleep(0)
+
+    started = asyncio.get_running_loop().time()
+    await asyncio.wait_for(pacer.wait_turn(54321), timeout=0.1)
+    elapsed = asyncio.get_running_loop().time() - started
+
+    same_chat.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await same_chat
+    assert elapsed < 0.1
