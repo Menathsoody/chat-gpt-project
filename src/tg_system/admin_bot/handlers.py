@@ -164,7 +164,7 @@ def build_router(
         await message.answer(
             "Панель управления экосистемой.\n"
             "Основные команды: /bots, /add, /remove, /check, /list, "
-            "/block, /unblock, /blocks, /scores, /stats, /anonymous_logs, /backup, /pc."
+            "/block, /unblock, /blocks, /scores, /stats, /anonymous_logs, /backup, /pc, /model."
         )
 
     @router.message(Command("help"), owner_filter)
