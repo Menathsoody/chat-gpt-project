@@ -493,6 +493,7 @@ def build_router(
                 f"Диск {disk['mount']}: {disk['free_bytes'] / gib:.1f} / "
                 f"{disk['total_bytes'] / gib:.1f} GiB свободно/всего"
             )
-        await message.answer("\n".join(lines))
+        for chunk in split_telegram_text("\n".join(lines), limit=3500):
+            await message.answer(chunk)
 
     return router
