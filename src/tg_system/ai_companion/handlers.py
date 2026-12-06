@@ -8,16 +8,35 @@ from aiogram.types import Message
 
 from tg_system.ai_companion.service import CompanionService, QueueFullError
 from tg_system.core.activity import ActivityTracker
+from tg_system.core.spam_guard import SpamGuard
 
 logger = logging.getLogger(__name__)
 
 
-def build_router(service: CompanionService, activity: ActivityTracker) -> Router:
+def build_router(
+    service: CompanionService,
+    activity: ActivityTracker,
+    spam_guard: SpamGuard,
+) -> Router:
     router = Router(name="ai_companion")
+
+    async def enforce_spam_limit(message: Message) -> bool:
+        if message.from_user is None:
+            return False
+        status = await spam_guard.check(message.from_user.id, "companion")
+        if status == "newly_blocked":
+            await message.answer(
+                "Слишком много сообщений. Доступ к Companion и Anonymous "
+                "заблокирован на 30 минут."
+            )
+            return False
+        return status != "blocked"
 
     @router.message(CommandStart())
     async def start(message: Message) -> None:
-        if message.chat.type != "private":
+        if message.chat.type != "private" or message.from_user is None:
+            return
+        if not await enforce_spam_limit(message):
             return
         await message.answer(
             "Привет! Я готов общаться. Просто отправь мне сообщение. "
@@ -27,6 +46,8 @@ def build_router(service: CompanionService, activity: ActivityTracker) -> Router
     @router.message()
     async def chat(message: Message) -> None:
         if message.chat.type != "private" or message.from_user is None:
+            return
+        if not await enforce_spam_limit(message):
             return
         if message.text is None:
             await message.answer("Пока я принимаю только текстовые сообщения.")
