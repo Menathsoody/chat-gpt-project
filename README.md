@@ -136,7 +136,7 @@ docker compose up -d
 docker compose logs -f
 ```
 
-The Admin container receives only its own Telegram token and the settings it needs. Supervisor receives the worker configuration, then filters each child process environment so that a bot gets only its own token/settings plus shared database and logging settings. Managed children also disable dotenv reload, preventing them from reading sibling bots' secrets from the shared local `.env` file.
+The Admin container receives only its own Telegram token and the settings it needs. Supervisor receives the worker configuration, then builds each child environment from an allowlist: shared database/logging settings, that bot's own `TG_SYSTEM_*` settings, required OS variables, and selected proxy/certificate/GPU runtime variables. Unrelated host secrets such as cloud or API keys are not inherited. Managed children also disable dotenv reload, preventing them from reading sibling bots' secrets from the shared local `.env` file.
 
 The stack starts Admin Bot and Supervisor. Start the user-facing bots from the owner-only Admin Bot using `/startbot companion`, `/startbot anonymous`, or `/startbot captcha`. They can be stopped and restarted independently. A supervisor restart stops its child processes; after the stack returns, start the required bots again from Admin Bot.
 
