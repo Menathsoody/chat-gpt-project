@@ -46,3 +46,8 @@ def test_managed_companion_accepts_matching_api_address():
 def test_backup_directory_is_configurable():
     settings = Settings(_env_file=None, backup_directory="custom-backups")
     assert settings.backup_directory.as_posix() == "custom-backups"
+
+
+def test_supervisor_shutdown_timeout_covers_managed_model_shutdown():
+    settings = Settings(_env_file=None)
+    assert settings.supervisor_stop_timeout_seconds >= 15
