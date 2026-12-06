@@ -141,6 +141,17 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
             last_message_at TEXT NOT NULL
         )""",
     )),
+    (6, (
+        """CREATE TABLE companion_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            telegram_id INTEGER NOT NULL REFERENCES users(telegram_id) ON DELETE CASCADE,
+            role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+            content TEXT NOT NULL CHECK (length(content) BETWEEN 1 AND 16000),
+            created_at TEXT NOT NULL
+        )""",
+        """CREATE INDEX idx_companion_messages_user_id
+            ON companion_messages (telegram_id, id)""",
+    )),
 )
 
  
