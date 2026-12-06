@@ -69,7 +69,8 @@ async def test_backup_verification_supports_uri_special_characters_in_path(
 
 @pytest.mark.asyncio
 async def test_backup_rejects_foreign_key_violations(database, tmp_path) -> None:
-    await database._connection.execute("PRAGMA foreign_keys = OFF")
+    cursor = await database._connection.execute("PRAGMA foreign_keys = OFF")
+    await cursor.close()
     await database.execute(
         """INSERT INTO whitelist_entries (telegram_id, bot_name, created_at)
            VALUES (?, 'captcha', '2026-01-01T00:00:00Z')""",
