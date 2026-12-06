@@ -225,7 +225,6 @@ class Database:
 
     async def backup_to(self, destination: Path) -> Path:
         """Create and verify a consistent SQLite online backup."""
-        connection = self._require_connection()
         destination = destination.resolve()
         destination.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary_name = tempfile.mkstemp(
@@ -238,6 +237,7 @@ class Database:
 
         try:
             async with self._lock:
+                connection = self._require_connection()
                 target = sqlite3.connect(temporary, check_same_thread=False)
                 try:
                     await connection.backup(target)
@@ -273,9 +273,8 @@ class Database:
 
     async def apply_migrations(self) -> None:
         """Apply unapplied migrations with a cross-process write lock."""
-        connection = self._require_connection()
-
         async with self._lock:
+            connection = self._require_connection()
             await connection.execute(
                 """CREATE TABLE IF NOT EXISTS schema_migrations (
                     version INTEGER PRIMARY KEY,
@@ -318,8 +317,8 @@ class Database:
         parameters: tuple[object, ...] = (),
     ) -> int:
         """Execute one statement and commit it; return affected row count."""
-        connection = self._require_connection()
         async with self._lock:
+            connection = self._require_connection()
             cursor = await connection.execute(query, parameters)
             try:
                 row_count = cursor.rowcount
@@ -334,8 +333,8 @@ class Database:
         parameters: tuple[object, ...] = (),
     ) -> aiosqlite.Row | None:
         """Fetch one row without exposing the connection."""
-        connection = self._require_connection()
         async with self._lock:
+            connection = self._require_connection()
             cursor = await connection.execute(query, parameters)
             try:
                 return await cursor.fetchone()
@@ -348,8 +347,8 @@ class Database:
         parameters: tuple[object, ...] = (),
     ) -> list[aiosqlite.Row]:
         """Fetch all rows for a query."""
-        connection = self._require_connection()
         async with self._lock:
+            connection = self._require_connection()
             cursor = await connection.execute(query, parameters)
             try:
                 return await cursor.fetchall()
@@ -359,8 +358,8 @@ class Database:
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[aiosqlite.Connection]:
         """Run statements atomically; use the yielded connection only in this block."""
-        connection = self._require_connection()
         async with self._lock:
+            connection = self._require_connection()
             await connection.execute("BEGIN IMMEDIATE")
             try:
                 yield connection
