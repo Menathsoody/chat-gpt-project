@@ -67,7 +67,7 @@ class SupervisorCommandQueue:
             }
 
     async def recover_inflight(self) -> int:
-        """Return commands interrupted by a supervisor crash to the pending queue."""
+        """Return interrupted processing commands to the pending queue."""
         return await self._database.execute(
             """UPDATE supervisor_commands
                SET status = 'pending', processed_at = NULL,
