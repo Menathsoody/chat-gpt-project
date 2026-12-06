@@ -2,7 +2,13 @@
 
 import pytest
 
-from tg_system.anonymous_bot.handlers import _record_delivery_with_retry
+from aiogram.exceptions import TelegramRetryAfter
+from aiogram.methods import SendMessage
+
+from tg_system.anonymous_bot.handlers import (
+    _record_delivery_with_retry,
+    _send_message_with_rate_limit_retry,
+)
 
 
 class FlakyAnonymousService:
@@ -47,3 +53,61 @@ async def test_reply_mapping_reports_persistent_database_failure(monkeypatch) ->
 
     assert not saved
     assert service.calls == [(11, 21, 31)] * 3
+
+
+
+@pytest.mark.asyncio
+async def test_anonymous_send_retries_explicit_telegram_rate_limit(monkeypatch) -> None:
+    class RetryBot:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def send_message(
+            self,
+            recipient_id: int,
+            text: str,
+            *,
+            reply_to_message_id: int | None,
+            allow_sending_without_reply: bool,
+        ):
+            self.calls += 1
+            if self.calls == 1:
+                raise TelegramRetryAfter(
+                    method=SendMessage(chat_id=recipient_id, text=text),
+                    message="Too Many Requests",
+                    retry_after=2,
+                )
+            return type(
+                "SentMessage",
+                (),
+                {"message_id": 321},
+            )()
+
+    async def no_wait(delay: float) -> None:
+        assert delay == 2
+
+    monkeypatch.setattr("tg_system.anonymous_bot.handlers.asyncio.sleep", no_wait)
+    bot = RetryBot()
+
+    sent = await _send_message_with_rate_limit_retry(
+        bot, 456, "hello", reply_to_message_id=None
+    )
+
+    assert bot.calls == 2
+    assert sent.message_id == 321
+
+
+@pytest.mark.asyncio
+async def test_anonymous_send_does_not_retry_ambiguous_failures() -> None:
+    class FailingBot:
+        calls = 0
+
+        async def send_message(self, *_args, **_kwargs):
+            self.calls += 1
+            raise RuntimeError("network outcome is ambiguous")
+
+    bot = FailingBot()
+    with pytest.raises(RuntimeError, match="ambiguous"):
+        await _send_message_with_rate_limit_retry(bot, 456, "hello", None)
+
+    assert bot.calls == 1
