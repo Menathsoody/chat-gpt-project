@@ -67,6 +67,15 @@ class SupervisorCommandQueue:
                 "action": str(row["action"]),
             }
 
+    async def recover_inflight(self) -> int:
+        """Return commands interrupted by a supervisor crash to the pending queue."""
+        return await self._database.execute(
+            """UPDATE supervisor_commands
+               SET status = 'pending', processed_at = NULL,
+                   error = 'Recovered after supervisor restart'
+               WHERE status = 'processing'"""
+        )
+
     async def finish(
         self,
         command_id: str,
