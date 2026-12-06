@@ -396,13 +396,17 @@ class ProcessManager:
             action = command["action"]
             process_name = command["process_name"]
             if action == "start":
-                await self.start(process_name)
+                result = await self.start(process_name)
             elif action == "stop":
-                await self.stop(process_name)
+                result = await self.stop(process_name)
             elif action == "restart":
-                await self.restart(process_name)
+                result = await self.restart(process_name)
             else:
                 raise ValueError(f"Unsupported queued action: {action}")
+            if result.state == "failed":
+                raise RuntimeError(
+                    result.last_error or f"Process action {action!r} failed"
+                )
         except Exception as exc:
             logger.exception("Supervisor command %s failed", command_id)
             await self._commands.finish(command_id, error=str(exc))
