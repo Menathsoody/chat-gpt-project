@@ -427,7 +427,6 @@ async def test_capture_descendants_records_pid_and_creation_time(database, monke
     manager._capture_descendants(manager._items["companion"])
 
     assert manager._items["companion"].descendants == {555: 123.5}
-    await manager.close()
 
 
 @pytest.mark.asyncio
@@ -466,7 +465,6 @@ async def test_manual_start_cleans_tracked_descendants_before_spawning(
     assert calls == [{300: 12.5}]
     assert item.descendants == {}
     assert result.pid == 200
-    await manager.close()
 
 
 @pytest.mark.asyncio
