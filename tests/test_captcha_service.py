@@ -418,10 +418,13 @@ async def test_failed_delivery_retries_same_challenge_after_delay(database):
         92929,
         challenge_number=challenge[0],
         task_expires_at=challenge[1],
+        retry_delay=timedelta(seconds=17),
     )
 
     assert await service.due_user_ids() == []
-    clock.advance(minutes=1)
+    clock.advance(seconds=16)
+    assert await service.due_user_ids() == []
+    clock.advance(seconds=1)
     assert await service.due_user_ids() == [92929]
     assert await service.activate_due(92929) == challenge
     assert random_calls == 2  # initial schedule and first activation only
