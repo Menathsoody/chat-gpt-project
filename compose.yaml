@@ -1,0 +1,48 @@
+services:
+  supervisor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: tg-system:local
+    command: ["python", "-m", "tg_system.supervisor"]
+    env_file:
+      - .env
+    environment:
+      TG_SYSTEM_DATABASE_PATH: /app/data/tg_system.sqlite3
+      TG_SYSTEM_COMPANION_SYSTEM_PROMPT_PATH: /app/config/companion_system_prompt.txt
+    volumes:
+      - tg_system_data:/app/data
+      - ./models:/models:ro
+      - ./llama.cpp:/opt/llama.cpp:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  admin:
+    image: tg-system:local
+    command: ["python", "-m", "tg_system.admin_bot"]
+    env_file:
+      - .env
+    environment:
+      TG_SYSTEM_DATABASE_PATH: /app/data/tg_system.sqlite3
+      TG_SYSTEM_COMPANION_SYSTEM_PROMPT_PATH: /app/config/companion_system_prompt.txt
+    volumes:
+      - tg_system_data:/app/data
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      - supervisor
+
+volumes:
+  tg_system_data:
