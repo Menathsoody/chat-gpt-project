@@ -59,6 +59,8 @@ def build_router(
             "/unblock <telegram_id> [bot] — снять блокировку\n"
             "/blocks <telegram_id> — список блокировок\n"
             "/scores — таблица баллов CAPTCHA\n"
+            "/stats [bot] — статистика активности\n"
+            "/backup — создать резервную копию\n"
             "/pc — доступные показатели компьютера\n"
         )
 
