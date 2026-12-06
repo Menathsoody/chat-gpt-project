@@ -321,8 +321,8 @@ class Database:
             connection = self._connection
             if connection is None:
                 return
-            self._connection = None
             await connection.close()
+            self._connection = None
         logger.info("Database connection closed")
 
     async def apply_migrations(self) -> None:
