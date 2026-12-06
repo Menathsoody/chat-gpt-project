@@ -46,11 +46,15 @@ async def _run() -> None:
             if not monitor_task.cancelled():
                 raise
     finally:
-        if manager is not None:
-            await manager.close()
-        if database.is_open:
-            await database.close()
-        instance_lock.release()
+        try:
+            if manager is not None:
+                await manager.close()
+        finally:
+            try:
+                if database.is_open:
+                    await database.close()
+            finally:
+                instance_lock.release()
 
 
 
