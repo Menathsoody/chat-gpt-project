@@ -1,7 +1,7 @@
 """Tests for debounced activity session tracking."""
 
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 
