@@ -4,6 +4,7 @@ import pytest
 
 from tg_system.admin_bot.handlers import (
     _parse_anonymous_log_limit,
+    _load_scores_page,
     _parse_page_number,
     _parse_telegram_id,
     process_status_lines,
@@ -127,3 +128,39 @@ def test_scores_page_parser_accepts_only_positive_ascii_page_numbers():
     assert _parse_scores_page("²") is None
     assert _parse_scores_page("１２") is None
     assert _parse_scores_page("9223372036854775808") is None
+
+
+@pytest.mark.asyncio
+async def test_scores_page_query_is_bounded_and_preserves_global_ranking(database):
+    async with database.transaction() as connection:
+        for index in range(55):
+            telegram_id = 20000 + index
+            await connection.execute(
+                """INSERT INTO users (telegram_id, created_at, updated_at)
+                   VALUES (?, '2026-12-06T00:00:00+00:00', '2026-12-06T00:00:00+00:00')""",
+                (telegram_id,),
+            )
+            await connection.execute(
+                """INSERT INTO captcha_scores (telegram_id, points, updated_at)
+                   VALUES (?, ?, '2026-12-06T00:00:00+00:00')""",
+                (telegram_id, 55 - index),
+            )
+
+    total, page_count, first_page = await _load_scores_page(database, 1)
+    assert total == 55
+    assert page_count == 2
+    assert len(first_page) == 50
+    assert first_page[0] == {"telegram_id": 20000, "points": 55}
+    assert first_page[-1] == {"telegram_id": 20049, "points": 6}
+
+    total, page_count, second_page = await _load_scores_page(database, 2)
+    assert total == 55
+    assert page_count == 2
+    assert len(second_page) == 5
+    assert second_page[0] == {"telegram_id": 20050, "points": 5}
+    assert second_page[-1] == {"telegram_id": 20054, "points": 1}
+
+    total, page_count, missing_page = await _load_scores_page(database, 3)
+    assert total == 55
+    assert page_count == 2
+    assert missing_page == []
