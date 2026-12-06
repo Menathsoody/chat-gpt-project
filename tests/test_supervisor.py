@@ -103,6 +103,7 @@ async def test_close_stops_all_children_when_event_logging_fails(database, monke
 
     monkeypatch.setattr(database, "execute", fail_execute)
     manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: None)
 
     class FakeProcess:
         def __init__(self, pid):
@@ -154,6 +155,7 @@ async def test_start_survives_process_event_logging_failure(database, monkeypatc
     monkeypatch.setattr(database, "execute", fail_execute)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
     manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: None)
 
     started = await manager.start("captcha")
     assert started.state == "running"
@@ -258,6 +260,7 @@ async def test_stop_requested_during_restart_runs_after_restart(database, monkey
     manager = ProcessManager(
         database, default_registry(), project_root=Path.cwd(), stop_timeout=1
     )
+    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: None)
     wait_entered = asyncio.Event()
     release_wait = asyncio.Event()
 
@@ -318,10 +321,11 @@ async def test_stop_requested_during_restart_runs_after_restart(database, monkey
 
 
 @pytest.mark.asyncio
-async def test_cancelled_stop_kills_child_and_clears_manager_state(database):
+async def test_cancelled_stop_kills_child_and_clears_manager_state(database, monkeypatch):
     manager = ProcessManager(
         database, default_registry(), project_root=Path.cwd(), stop_timeout=10
     )
+    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: None)
     entered_wait = asyncio.Event()
     never_finish = asyncio.Event()
 
