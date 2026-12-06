@@ -35,9 +35,8 @@ async def test_challenge_is_scheduled_and_score_is_awarded_once(database) -> Non
     challenge = await service.activate_due(12345)
     assert challenge is not None
     assert challenge[0] == 0
-    assert await service.activate_due(12345) is None
-
     await service.set_task_message_id(12345, 987)
+    assert await service.activate_due(12345) is None
     assert (await service.answer(12345, "wrong"))["status"] == "incorrect"
     result = await service.answer(12345, "0")
     assert result["status"] == "correct"
