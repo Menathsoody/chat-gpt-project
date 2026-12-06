@@ -455,6 +455,7 @@ async def test_manual_start_cleans_tracked_descendants_before_spawning(
     async def cleanup(target):
         calls.append(dict(target.descendants))
         target.descendants.clear()
+        return True
 
     async def spawn(target, *, is_restart):
         assert not is_restart
@@ -511,6 +512,7 @@ async def test_monitor_cleans_descendants_before_handling_crashed_bot(database, 
     async def cleanup(target):
         cleaned.append(dict(target.descendants))
         target.descendants.clear()
+        return True
 
     monkeypatch.setattr(manager, "_terminate_descendants", cleanup)
 
