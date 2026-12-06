@@ -66,6 +66,12 @@ def _verify_database(connection: sqlite3.Connection, *, label: str) -> None:
     if result is None or result[0] != "ok":
         raise RuntimeError(f"{label} failed SQLite integrity_check")
 
+    foreign_key_error = connection.execute("PRAGMA foreign_key_check").fetchone()
+    if foreign_key_error is not None:
+        raise RuntimeError(
+            f"{label} failed SQLite foreign_key_check: {tuple(foreign_key_error)!r}"
+        )
+
     table = connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
     ).fetchone()
