@@ -1,0 +1,272 @@
+"""Telegram handlers for the owner-only administration bot."""
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+from aiogram import Bot, Router
+from aiogram.filters import Command
+from aiogram.filters.command import CommandObject
+from aiogram.types import Message
+
+from tg_system.admin_bot.monitor import SystemMonitor
+from tg_system.core.access import AccessService, WHITELISTED_BOTS
+from tg_system.core.database import Database
+from tg_system.supervisor.command_queue import SupervisorCommandQueue
+from tg_system.supervisor.registry import default_registry
+
+router = Router(name="admin")
+BOT_NAMES = ("blackjack", "companion", "anonymous", "captcha")
+
+
+def _owner_only(owner_id: int):
+    async def check(message: Message) -> bool:
+        return message.from_user is not None and message.from_user.id == owner_id
+    return check
+
+
+def build_router(
+    database: Database,
+    owner_id: int,
+    command_queue: SupervisorCommandQueue,
+) -> Router:
+    router = Router(name="admin")
+    access = AccessService(database)
+    monitor = SystemMonitor()
+    owner_filter = _owner_only(owner_id)
+
+    @router.message(Command("start"), owner_filter)
+    async def start(message: Message) -> None:
+        await message.answer(
+            "Панель управления экосистемой.\n"
+            "Основные команды: /bots, /add, /remove, /check, /list, "
+            "/block, /unblock, /blocks, /scores, /pc."
+        )
+
+    @router.message(Command("help"), owner_filter)
+    async def help_command(message: Message) -> None:
+        await message.answer(
+            "/bots — состояние всех ботов\n"
+            "/startbot <bot> — запуск\n"
+            "/stopbot <bot> — остановка\n"
+            "/restartbot <bot> — перезапуск\n"
+            "/add <anonymous|captcha|all> <telegram_id> — добавить\n"
+            "/remove <anonymous|captcha> <telegram_id> — удалить\n"
+            "/check <telegram_id> — whitelist и блокировки\n"
+            "/list [anonymous|captcha] — список участников\n"
+            "/block <telegram_id> <all|bot> [причина] — блокировка\n"
+            "/unblock <telegram_id> [bot] — снять блокировку\n"
+            "/blocks <telegram_id> — список блокировок\n"
+            "/scores — таблица баллов CAPTCHA\n"
+            "/pc — доступные показатели компьютера\n"
+        )
+
+    async def enqueue_process(message: Message, command: CommandObject, action: str) -> None:
+        name = (command.args or "").strip().lower()
+        if name not in BOT_NAMES:
+            await message.answer("Укажи бота: blackjack, companion, anonymous или captcha.")
+            return
+        command_id = await command_queue.enqueue(name, action)
+        await message.answer(
+            f"Команда {action} для {name} принята.\nID: {command_id[:12]}\n"
+            "Результат появится после обработки Supervisor."
+        )
+
+    @router.message(Command("startbot"), owner_filter)
+    async def start_bot(message: Message, command: CommandObject) -> None:
+        await enqueue_process(message, command, "start")
+
+    @router.message(Command("stopbot"), owner_filter)
+    async def stop_bot(message: Message, command: CommandObject) -> None:
+        await enqueue_process(message, command, "stop")
+
+    @router.message(Command("restartbot"), owner_filter)
+    async def restart_bot(message: Message, command: CommandObject) -> None:
+        await enqueue_process(message, command, "restart")
+
+    @router.message(Command("bots"), owner_filter)
+    async def bots_status(message: Message) -> None:
+        rows = await database.fetch_all(
+            """SELECT process_name, event_type, pid, occurred_at, details
+               FROM process_events
+               WHERE id IN (
+                   SELECT MAX(id) FROM process_events GROUP BY process_name
+               ) ORDER BY process_name"""
+        )
+        latest = {str(row["process_name"]): row for row in rows}
+        lines = ["Состояние процессов:"]
+        for name in BOT_NAMES:
+            row = latest.get(name)
+            if row is None:
+                lines.append(f"• {name}: ещё не запускался")
+                continue
+            event = str(row["event_type"])
+            state = "работает" if event in {"started", "restarted"} else (
+                "остановлен" if event == "stopped" else "сбой/восстановление"
+            )
+            lines.append(
+                f"• {name}: {state}; PID: {row['pid'] or '—'}; "
+                f"последнее событие: {row['occurred_at']}"
+            )
+        await message.answer("\n".join(lines))
+
+    @router.message(Command("add"), owner_filter)
+    async def add_user(message: Message, command: CommandObject) -> None:
+        parts = (command.args or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            await message.answer("Формат: /add <anonymous|captcha|all> <telegram_id>")
+            return
+        target, raw_id = parts
+        telegram_id = int(raw_id)
+        if target == "all":
+            names = tuple(sorted(WHITELISTED_BOTS))
+        elif target in WHITELISTED_BOTS:
+            names = (target,)
+        else:
+            await message.answer("Whitelist существует только для anonymous и captcha.")
+            return
+        inserted = await access.add_to_whitelist(telegram_id, names)
+        await message.answer(
+            f"Пользователь {telegram_id}: добавлено записей — {inserted}. "
+            "Изменение сразу сохранено в общей базе."
+        )
+
+    @router.message(Command("remove"), owner_filter)
+    async def remove_user(message: Message, command: CommandObject) -> None:
+        parts = (command.args or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            await message.answer("Формат: /remove <anonymous|captcha> <telegram_id>")
+            return
+        target, raw_id = parts
+        if target not in WHITELISTED_BOTS:
+            await message.answer("Whitelist существует только для anonymous и captcha.")
+            return
+        removed = await access.remove_from_whitelist(int(raw_id), target)
+        await message.answer("Пользователь удалён." if removed else "Записи не было.")
+
+    @router.message(Command("check"), owner_filter)
+    async def check_user(message: Message, command: CommandObject) -> None:
+        raw_id = (command.args or "").strip()
+        if not raw_id.isdigit() or int(raw_id) <= 0:
+            await message.answer("Формат: /check <telegram_id>")
+            return
+        telegram_id = int(raw_id)
+        names = await access.whitelist_status(telegram_id)
+        blocks = await access.block_status(telegram_id)
+        await message.answer(
+            f"Пользователь {telegram_id}\n"
+            f"Whitelist: {', '.join(names) if names else 'нет'}\n"
+            f"Активные блокировки: {len(blocks)}"
+        )
+
+    @router.message(Command("list"), owner_filter)
+    async def list_users(message: Message, command: CommandObject) -> None:
+        target = (command.args or "").strip().lower() or None
+        if target not in (None, *WHITELISTED_BOTS):
+            await message.answer("Формат: /list [anonymous|captcha]")
+            return
+        rows = await access.list_whitelist(target)
+        if not rows:
+            await message.answer("Список пуст.")
+            return
+        lines = [f"{row['telegram_id']} — {row['bot_name']}" for row in rows]
+        text = "\n".join(lines)
+        for offset in range(0, len(text), 3500):
+            await message.answer(text[offset:offset + 3500])
+
+    @router.message(Command("block"), owner_filter)
+    async def block_user(message: Message, command: CommandObject) -> None:
+        parts = (command.args or "").split(maxsplit=2)
+        if len(parts) < 2 or not parts[0].isdigit():
+            await message.answer("Формат: /block <telegram_id> <all|bot> [причина]")
+            return
+        telegram_id = int(parts[0])
+        target = parts[1].lower()
+        bot_name = None if target == "all" else target
+        if bot_name is not None and bot_name not in BOT_NAMES:
+            await message.answer("Неизвестный бот. Допустимо: all, blackjack, companion, anonymous, captcha.")
+            return
+        reason = parts[2] if len(parts) > 2 else None
+        await access.set_block(telegram_id, bot_name, reason)
+        await message.answer(f"Блокировка установлена: {telegram_id}, {target}.")
+
+    @router.message(Command("unblock"), owner_filter)
+    async def unblock_user(message: Message, command: CommandObject) -> None:
+        parts = (command.args or "").split()
+        if not parts or not parts[0].isdigit() or len(parts) > 2:
+            await message.answer("Формат: /unblock <telegram_id> [bot]")
+            return
+        target = parts[1].lower() if len(parts) == 2 else None
+        if target is not None and target not in BOT_NAMES:
+            await message.answer("Неизвестный бот.")
+            return
+        count = await access.clear_blocks(int(parts[0]), target)
+        await message.answer(f"Снято блокировок: {count}.")
+
+    @router.message(Command("blocks"), owner_filter)
+    async def list_blocks(message: Message, command: CommandObject) -> None:
+        raw_id = (command.args or "").strip()
+        if not raw_id.isdigit() or int(raw_id) <= 0:
+            await message.answer("Формат: /blocks <telegram_id>")
+            return
+        blocks = await access.block_status(int(raw_id))
+        if not blocks:
+            await message.answer("Активных блокировок нет.")
+            return
+        lines = [
+            f"Бот: {block['bot_name'] or 'все'}; причина: {block['reason'] or '—'}; "
+            f"до: {block['expires_at'] or 'бессрочно'}"
+            for block in blocks
+        ]
+        await message.answer("\n".join(lines))
+
+    @router.message(Command("scores"), owner_filter)
+    async def scores(message: Message) -> None:
+        rows = await database.fetch_all(
+            "SELECT telegram_id, points FROM captcha_scores ORDER BY points DESC, telegram_id"
+        )
+        if not rows:
+            await message.answer("Таблица результатов пока пуста.")
+            return
+        lines = ["Результаты CAPTCHA:"]
+        lines.extend(
+            f"{index}. {row['telegram_id']} — {row['points']}"
+            for index, row in enumerate(rows, start=1)
+        )
+        await message.answer("\n".join(lines))
+
+    @router.message(Command("pc"), owner_filter)
+    async def pc_status(message: Message) -> None:
+        data = await monitor.snapshot()
+        gib = 1024 ** 3
+        lines = [
+            "Мониторинг компьютера:",
+            f"CPU: {data['cpu_percent']:.1f}%",
+            f"RAM: {data['ram_percent']:.1f}% "
+            f"({data['ram_available_bytes'] / gib:.2f} GiB свободно / "
+            f"{data['ram_total_bytes'] / gib:.2f} GiB)",
+            f"Uptime: {data['uptime_seconds'] // 3600} ч",
+        ]
+        if data["cpu_temperature"]:
+            lines.append(
+                f"Температура CPU/датчиков (макс.): "
+                f"{data['cpu_temperature']['available_max_c']:.1f} °C"
+            )
+        else:
+            lines.append("Температура CPU: недоступна на этой платформе.")
+        if data["gpu"]:
+            gpu = data["gpu"]
+            lines.append(
+                f"GPU: {gpu['name']} — {gpu['utilization_percent']}%\n"
+                f"VRAM: {gpu['vram_used_mib']}/{gpu['vram_total_mib']} MiB; "
+                f"температура: {gpu['temperature_c']} °C"
+            )
+        else:
+            lines.append("GPU/VRAM/температура GPU: данные недоступны.")
+        for disk in data["disks"]:
+            lines.append(
+                f"Диск {disk['mount']}: {disk['free_bytes'] / gib:.1f} / "
+                f"{disk['total_bytes'] / gib:.1f} GiB свободно/всего"
+            )
+        await message.answer("\n".join(lines))
+
+    return router
