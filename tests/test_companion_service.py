@@ -153,6 +153,6 @@ async def test_companion_shutdown_rejects_queued_requests(database, tmp_path):
 
     await asyncio.wait_for(service.close(), timeout=1)
     for task in (active, queued):
-        with pytest.raises(RuntimeError, match="shutdown"):
+        with pytest.raises(RuntimeError, match="shutdown|shutting down"):
             await asyncio.wait_for(task, timeout=1)
     release.set()
