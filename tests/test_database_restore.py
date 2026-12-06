@@ -13,7 +13,7 @@ def _create_valid_database(path, *, user_id: int) -> None:
             "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
         )
         connection.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (6, '2026-01-01T00:00:00Z')"
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (7, '2026-01-01T00:00:00Z')"
         )
         connection.execute(
             "CREATE TABLE users (telegram_id INTEGER PRIMARY KEY)"
