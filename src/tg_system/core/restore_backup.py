@@ -23,6 +23,38 @@ def _connect_readonly(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
 
 
+def _normalized_schema_sql(sql: str) -> str:
+    """Normalize insignificant whitespace when comparing SQLite schema objects."""
+    return " ".join(sql.split()).casefold()
+
+
+def _expected_schema_objects() -> dict[tuple[str, str], str]:
+    """Build the exact schema expected from the migrations shipped with this version."""
+    with closing(sqlite3.connect(":memory:")) as expected:
+        expected.execute(
+            """CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at TEXT NOT NULL
+            )"""
+        )
+        for version, statements in _MIGRATIONS:
+            for statement in statements:
+                expected.execute(statement)
+            expected.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, 'expected')",
+                (version,),
+            )
+        rows = expected.execute(
+            """SELECT type, name, sql FROM sqlite_master
+               WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%'"""
+        ).fetchall()
+    return {
+        (str(kind), str(name)): _normalized_schema_sql(str(sql))
+        for kind, name, sql in rows
+        if sql is not None
+    }
+
+
 def _verify_database(connection: sqlite3.Connection, *, label: str) -> None:
     result = connection.execute("PRAGMA integrity_check").fetchone()
     if result is None or result[0] != "ok":
@@ -34,12 +66,35 @@ def _verify_database(connection: sqlite3.Connection, *, label: str) -> None:
     if table is None:
         raise RuntimeError(f"{label} is not a tg-system database: schema_migrations is missing")
 
-    version = connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
-    if version != _LATEST_SCHEMA_VERSION:
+    versions = [
+        int(row[0])
+        for row in connection.execute(
+            "SELECT version FROM schema_migrations ORDER BY version"
+        ).fetchall()
+    ]
+    expected_versions = [version for version, _ in _MIGRATIONS]
+    if versions != expected_versions:
         raise RuntimeError(
-            f"{label} schema version {version!r} is not supported; "
-            f"expected {_LATEST_SCHEMA_VERSION}"
+            f"{label} migration history {versions!r} is not supported; "
+            f"expected {expected_versions!r}"
         )
+
+    actual_objects = {
+        (str(kind), str(name)): _normalized_schema_sql(str(sql))
+        for kind, name, sql in connection.execute(
+            """SELECT type, name, sql FROM sqlite_master
+               WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%'"""
+        ).fetchall()
+        if sql is not None
+    }
+    for object_key, expected_sql in _expected_schema_objects().items():
+        actual_sql = actual_objects.get(object_key)
+        if actual_sql != expected_sql:
+            kind, name = object_key
+            raise RuntimeError(
+                f"{label} schema object {kind} {name!r} is missing or differs "
+                "from the supported schema"
+            )
 
 
 def _copy_database(source: sqlite3.Connection, destination: Path) -> None:
