@@ -74,8 +74,8 @@ Required environment variables:
 - `TG_SYSTEM_ADMIN_BOT_TOKEN`
 - `TG_SYSTEM_OWNER_TELEGRAM_ID`
 
-Available commands include process control, whitelist management for Anonymous/CAPTCHA,
-global and per-bot blocks, CAPTCHA scores, activity statistics, host metrics, and
+Available commands include process control for Blackjack/Companion/Anonymous/CAPTCHA, whitelist management for Anonymous/CAPTCHA,
+global and per-bot blocks, CAPTCHA scores, per-user and per-bot activity statistics, host metrics, and
 verified SQLite backup creation and offline restore.
 
 The Admin Bot must be started separately from the Supervisor:
@@ -97,7 +97,7 @@ Blackjack is an independent single-player game against three AI opponents:
 python -m tg_system.blackjack
 ```
 
-Only the owner can issue invitations from the Blackjack bot with `/invite <telegram_id>`. The invited user must open the bot and run `/start`; no whitelist is used. Each invited player has one persisted solo game and can continue it with `/play` after a restart.
+Only the owner can create a personal game lobby/invitation from the Blackjack bot with `/invite <telegram_id>`. The invited user must open the bot and run `/start`; no whitelist is used. Each invited player has one persisted solo game and can continue it with `/play` after a restart.
 
 The implemented confirmed mechanics are nine starting health points, three AI opponents, turn-based card drawing, leader-difference damage, bust damage above 21, and damage multipliers of ×1 for rounds 1–3, ×2 for rounds 4–6 and ×3 from round 7 onward. After losing health, while below the four-item inventory limit, the player chooses one of two randomly offered items. The four items are Syringe (+2 health), Dice (draw two cards and choose one), Cheater (force an opponent to draw one card), and Scissors (remove one of the player's cards). Items are consumed when used and can repeat in the inventory.
 
