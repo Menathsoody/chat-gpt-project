@@ -1,6 +1,7 @@
 """Tests for process registry and supervisor safety contracts."""
 
 import asyncio
+import errno
 import os
 import subprocess
 import sys
@@ -590,3 +591,24 @@ def test_duplicate_supervisor_start_is_reported_without_traceback(caplog, monkey
     supervisor_main.main()
 
     assert "another supervisor owns the database" in caplog.text
+
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX flock error injection")
+def test_supervisor_lock_does_not_mask_operating_system_errors(
+    tmp_path, monkeypatch
+):
+    import fcntl
+
+    lock = SupervisorInstanceLock(tmp_path / "database.sqlite3")
+
+    def fail_with_io_error(*_args):
+        raise OSError(errno.EIO, "simulated filesystem error")
+
+    monkeypatch.setattr(fcntl, "flock", fail_with_io_error)
+
+    with pytest.raises(OSError) as error:
+        lock.acquire()
+
+    assert error.value.errno == errno.EIO
+    assert lock._file is None
