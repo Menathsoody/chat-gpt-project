@@ -260,24 +260,38 @@ async def test_expire_due_does_not_close_replacement_challenge(database, monkeyp
     assert old_challenge is not None
     clock.advance(minutes=31)
 
-    original_fetch_all = database.fetch_all
+    original_close = service._close_task
     replaced = False
 
-    async def fetch_then_replace(query, parameters=()):
+    async def replace_then_close(
+        connection,
+        telegram_id,
+        next_at,
+        now,
+        *,
+        expected_expiry=None,
+        expired_at=None,
+    ):
         nonlocal replaced
-        rows = await original_fetch_all(query, parameters)
-        if "SELECT s.telegram_id, s.task_message_id, s.task_expires_at" in query and not replaced:
+        if not replaced:
             replaced = True
             future_expiry = (clock() + timedelta(minutes=30)).isoformat()
-            await database.execute(
+            await connection.execute(
                 """UPDATE captcha_state SET challenge_number = 42,
                    task_expires_at = ?, task_message_id = NULL
                    WHERE telegram_id = ? AND task_status = 'active'""",
                 (future_expiry, 77777),
             )
-        return rows
+        return await original_close(
+            connection,
+            telegram_id,
+            next_at,
+            now,
+            expected_expiry=expected_expiry,
+            expired_at=expired_at,
+        )
 
-    monkeypatch.setattr(database, "fetch_all", fetch_then_replace)
+    monkeypatch.setattr(service, "_close_task", replace_then_close)
     assert await service.expire_due() == []
 
     row = await database.fetch_one(
