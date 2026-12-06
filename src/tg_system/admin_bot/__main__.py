@@ -29,7 +29,7 @@ async def _run() -> None:
     registry = default_registry()
     queue = SupervisorCommandQueue(database, registry)
     dispatcher.include_router(
-        build_router(database, settings.owner_telegram_id, queue)
+        build_router(database, settings.owner_telegram_id, queue, settings.backup_directory)
     )
     commands = [
         BotCommand(command="start", description="Открыть панель управления"),
