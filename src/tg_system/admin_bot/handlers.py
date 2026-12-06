@@ -284,7 +284,9 @@ def build_router(
         if not rows:
             await message.answer("Анонимных сообщений пока нет.")
             return
-        chunks: list[str] = [\n            "Административный журнал Anonymous (автор виден только владельцу):"\n        ]
+        chunks: list[str] = [
+            "Административный журнал Anonymous (автор виден только владельцу):"
+        ]
         current = ""
         for row in rows:
             item = (
