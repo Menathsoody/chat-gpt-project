@@ -4,6 +4,8 @@ import asyncio
 import logging
 import os
 import sys
+
+import psutil
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -300,8 +302,6 @@ class ProcessManager:
                 environment.pop(key)
         environment["TG_SYSTEM_DISABLE_DOTENV"] = "1"
         # Include process creation time so children can detect PID reuse safely.
-        import psutil
-
         parent = psutil.Process()
         environment["TG_SYSTEM_SUPERVISOR_PID"] = str(parent.pid)
         environment["TG_SYSTEM_SUPERVISOR_CREATE_TIME"] = repr(parent.create_time())
