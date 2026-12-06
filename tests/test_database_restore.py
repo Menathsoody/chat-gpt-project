@@ -1,6 +1,8 @@
 """Tests for the offline SQLite restore workflow."""
 
+import os
 import sqlite3
+import stat
 
 import pytest
 
@@ -45,6 +47,8 @@ def test_restore_replaces_database_and_keeps_safety_copy(tmp_path) -> None:
     safety_copy = restore_database(backup, database)
 
     assert safety_copy is not None
+    if os.name != "nt":
+        assert stat.S_IMODE(safety_copy.stat().st_mode) == 0o600
     with sqlite3.connect(database) as restored:
         assert restored.execute("SELECT telegram_id FROM users").fetchone()[0] == 111
         assert restored.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
