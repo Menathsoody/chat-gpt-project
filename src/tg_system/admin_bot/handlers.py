@@ -444,19 +444,19 @@ def build_router(
             for row in rows:
                 started = str(row["started_at"])
                 last_seen = str(row["ended_at"] or row["last_seen_at"] or started)
-                seconds_row = await database.fetch_one(
-                    """SELECT MAX(0, CAST(
-                           (julianday(?) - julianday(?)) * 86400 AS INTEGER
-                       )) AS seconds""",
-                    (last_seen, started),
+                seconds = max(
+                    0,
+                    int((
+                        datetime.fromisoformat(last_seen)
+                        - datetime.fromisoformat(started)
+                    ).total_seconds()),
                 )
-                seconds = int(seconds_row["seconds"] or 0) if seconds_row else 0
                 state = "активна" if row["ended_at"] is None else "завершена"
                 lines.append(
                     f"• {row['bot_name']} | {started} — {last_seen} | "
                     f"{seconds // 3600} ч {(seconds % 3600) // 60} мин | {state}"
                 )
-            await message.answer("\\n".join(lines))
+            await message.answer("\n".join(lines))
             return
 
         if target is None:
