@@ -45,6 +45,7 @@ async def _run() -> None:
         )
         await bot.set_my_commands([
             BotCommand(command="start", description="Принять приглашение"),
+            BotCommand(command="create_lobby", description="Создать игровое лобби для игрока"),
             BotCommand(command="play", description="Начать или продолжить игру"),
             BotCommand(command="hit", description="Взять карту"),
             BotCommand(command="stand", description="Завершить ход"),
