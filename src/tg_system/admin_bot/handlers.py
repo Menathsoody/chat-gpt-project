@@ -35,6 +35,42 @@ def _owner_only(owner_id: int):
     return check
 
 
+async def process_status_lines(database: Database) -> list[str]:
+    """Build process status using bounded latest-event lookups, not full history."""
+    lines = ["Состояние процессов (по журналу Supervisor):"]
+    query = """SELECT
+        (SELECT event_type FROM process_events
+         WHERE process_name = ? ORDER BY id DESC LIMIT 1) AS latest_event,
+        (SELECT pid FROM process_events
+         WHERE process_name = ? AND event_type IN ('started', 'restarted')
+         ORDER BY id DESC LIMIT 1) AS started_pid,
+        (SELECT occurred_at FROM process_events
+         WHERE process_name = ? AND event_type IN ('started', 'restarted')
+         ORDER BY id DESC LIMIT 1) AS started_at,
+        (SELECT occurred_at FROM process_events
+         WHERE process_name = ? AND event_type = 'crashed'
+         ORDER BY id DESC LIMIT 1) AS crashed_at"""
+    for name in BOT_NAMES:
+        row = await database.fetch_one(query, (name, name, name, name))
+        if row is None or row["latest_event"] is None:
+            lines.append(f"• {name}: ещё не запускался")
+            continue
+
+        latest_event = str(row["latest_event"])
+        if latest_event in {"started", "restarted"}:
+            state = "работает (по последнему событию)"
+        elif latest_event == "stopped":
+            state = "остановлен"
+        else:
+            state = "последнее событие — авария; восстановление проверяет Supervisor"
+        lines.append(
+            f"• {name}: {state}; PID: {row['started_pid'] or '—'}; "
+            f"запуск: {row['started_at'] or '—'}; "
+            f"последняя авария: {row['crashed_at'] or 'не было'}"
+        )
+    return lines
+
+
 def build_router(
     database: Database,
     owner_id: int,
@@ -100,46 +136,7 @@ def build_router(
 
     @router.message(Command("bots"), owner_filter)
     async def bots_status(message: Message) -> None:
-        events = await database.fetch_all(
-            """SELECT process_name, event_type, pid, occurred_at
-               FROM process_events ORDER BY id"""
-        )
-        history: dict[str, list[object]] = {name: [] for name in BOT_NAMES}
-        for event in events:
-            name = str(event["process_name"])
-            if name in history:
-                history[name].append(event)
-
-        lines = ["Состояние процессов (по журналу Supervisor):"]
-        for name in BOT_NAMES:
-            records = history[name]
-            if not records:
-                lines.append(f"• {name}: ещё не запускался")
-                continue
-            latest = records[-1]
-            latest_event = str(latest["event_type"])
-            started = next(
-                (event for event in reversed(records)
-                 if event["event_type"] in {"started", "restarted"}),
-                None,
-            )
-            crashed = next(
-                (event for event in reversed(records) if event["event_type"] == "crashed"),
-                None,
-            )
-            if latest_event in {"started", "restarted"}:
-                state = "работает (по последнему событию)"
-            elif latest_event == "stopped":
-                state = "остановлен"
-            else:
-                state = "последнее событие — авария; восстановление проверяет Supervisor"
-            pid = started["pid"] if started is not None else latest["pid"]
-            started_at = started["occurred_at"] if started is not None else "—"
-            crashed_at = crashed["occurred_at"] if crashed is not None else "не было"
-            lines.append(
-                f"• {name}: {state}; PID: {pid or '—'}; "
-                f"запуск: {started_at}; последняя авария: {crashed_at}"
-            )
+        lines = await process_status_lines(database)
         await message.answer("\n".join(lines))
 
     @router.message(Command("add"), owner_filter)
