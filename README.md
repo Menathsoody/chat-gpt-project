@@ -60,7 +60,7 @@ python -m tg_system.supervisor
 
 Admin, Anonymous and CAPTCHA bot entry points are present. AI Companion has an independent entry point and is registered with Supervisor.
 
-Supervisor settings use the `TG_SYSTEM_SUPERVISOR_*` environment prefix. See `.env.example` for the available defaults.
+Supervisor settings use the `TG_SYSTEM_SUPERVISOR_*` environment prefix. It holds an OS-level exclusive lock beside the configured SQLite file, preventing a second Supervisor from managing the same child set. The lock is released automatically if the process exits or crashes. The default child stop timeout is 20 seconds; Docker allows 90 seconds for the complete Supervisor shutdown. See `.env.example` for the available defaults.
 
 
 ## Admin Bot
@@ -205,6 +205,6 @@ It accepts private text messages, applies the shared Companion block rules, and 
 
 The bot supports two llama.cpp server modes. In `external` mode (default), start llama.cpp separately and set `TG_SYSTEM_COMPANION_API_BASE_URL`. In `managed` mode, Companion starts a separate `llama-server` child process and stops it during graceful shutdown. Set `TG_SYSTEM_COMPANION_SERVER_MODE=managed`, `TG_SYSTEM_COMPANION_MODEL_PATH` to the GGUF file, and `TG_SYSTEM_COMPANION_SERVER_EXECUTABLE` to the executable name or full path. The model server must be installed separately; this project does not download llama.cpp or model weights.
 
-Managed mode exposes the model hardware/runtime options in `.env`: server host/port, GPU layers (`-1` asks llama.cpp to offload all possible layers), CPU threads, batch size, context size, startup/shutdown timeouts, and optional API key. Keep `TG_SYSTEM_COMPANION_API_BASE_URL` host/port identical to `TG_SYSTEM_COMPANION_SERVER_HOST` and `TG_SYSTEM_COMPANION_SERVER_PORT`. The client uses llama.cpp `/apply-template` and `/tokenize` to fit the newest complete turns into the available prompt budget; the full database archive is never truncated. Automatic summarization and archive search are intentionally not implemented.
+Managed mode exposes the model hardware/runtime options in `.env`: server host/port, GPU layers (`-1` asks llama.cpp to offload all possible layers), CPU threads, batch size, context size, startup/shutdown timeouts, and optional API key. During shutdown, Companion rejects queued requests and cancels in-flight generations before stopping the managed server, so a long model request cannot hold the Supervisor child open indefinitely. Keep `TG_SYSTEM_COMPANION_API_BASE_URL` host/port identical to `TG_SYSTEM_COMPANION_SERVER_HOST` and `TG_SYSTEM_COMPANION_SERVER_PORT`. The client uses llama.cpp `/apply-template` and `/tokenize` to fit the newest complete turns into the available prompt budget; the full database archive is never truncated. Automatic summarization and archive search are intentionally not implemented.
 
 The initial system prompt is an editable neutral placeholder. Replace its text with the single character/personality prompt selected by the owner.
