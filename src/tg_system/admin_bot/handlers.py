@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime
 from pathlib import Path
-
 from aiogram import Bot, Router
 from aiogram.filters import Command
 from aiogram.filters.command import CommandObject
@@ -20,7 +19,11 @@ BOT_NAMES = ("blackjack", "companion", "anonymous", "captcha")
 
 def _owner_only(owner_id: int):
     async def check(message: Message) -> bool:
-        return message.from_user is not None and message.from_user.id == owner_id
+        return (
+            message.from_user is not None
+            and message.from_user.id == owner_id
+            and message.chat.type == "private"
+        )
     return check
 
 
@@ -233,6 +236,60 @@ def build_router(
             for index, row in enumerate(rows, start=1)
         )
         await message.answer("\n".join(lines))
+
+    @router.message(Command("stats"), owner_filter)
+    async def stats(message: Message, command: CommandObject) -> None:
+        target = (command.args or "").strip().lower() or None
+        if target is not None and target not in BOT_NAMES:
+            await message.answer("Формат: /stats [blackjack|companion|anonymous|captcha]")
+            return
+        if target is None:
+            rows = await database.fetch_all(
+                """SELECT bot_name, COUNT(*) AS sessions,
+                          SUM(CASE WHEN ended_at IS NOT NULL
+                              THEN (julianday(ended_at) - julianday(started_at)) * 86400
+                              ELSE 0 END) AS known_seconds,
+                          MAX(started_at) AS last_started
+                   FROM bot_activity GROUP BY bot_name ORDER BY bot_name"""
+            )
+        else:
+            rows = await database.fetch_all(
+                """SELECT bot_name, COUNT(*) AS sessions,
+                          SUM(CASE WHEN ended_at IS NOT NULL
+                              THEN (julianday(ended_at) - julianday(started_at)) * 86400
+                              ELSE 0 END) AS known_seconds,
+                          MAX(started_at) AS last_started
+                   FROM bot_activity WHERE bot_name = ? GROUP BY bot_name""",
+                (target,),
+            )
+        if not rows:
+            await message.answer(
+                "Записей активности пока нет. Продолжительность будет отображаться "
+                "только для завершённых сессий, сохранённых ботами."
+            )
+            return
+        lines = ["Статистика активности:"]
+        for row in rows:
+            seconds = max(0, int(row["known_seconds"] or 0))
+            lines.append(
+                f"• {row['bot_name']}: сессий {row['sessions']}; "
+                f"известная длительность {seconds // 3600} ч {(seconds % 3600) // 60} мин; "
+                f"последний старт {row['last_started'] or '—'}"
+            )
+        await message.answer("\\n".join(lines))
+
+    @router.message(Command("backup"), owner_filter)
+    async def backup(message: Message) -> None:
+        destination = (
+            database._path.parent / "backups" /
+            f"tg_system_{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.sqlite3"
+        )
+        try:
+            saved = await database.backup_to(destination)
+        except Exception:
+            await message.answer("Не удалось создать или проверить резервную копию. Подробности в журнале.")
+            raise
+        await message.answer(f"Резервная копия создана и проверена: {saved.name}")
 
     @router.message(Command("pc"), owner_filter)
     async def pc_status(message: Message) -> None:
