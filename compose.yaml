@@ -28,12 +28,13 @@ services:
   admin:
     image: tg-system:local
     command: ["python", "-m", "tg_system.admin_bot"]
-    env_file:
-      - .env
     environment:
+      TG_SYSTEM_ADMIN_BOT_TOKEN: ${TG_SYSTEM_ADMIN_BOT_TOKEN:-}
+      TG_SYSTEM_OWNER_TELEGRAM_ID: ${TG_SYSTEM_OWNER_TELEGRAM_ID:-}
       TG_SYSTEM_DATABASE_PATH: /app/data/tg_system.sqlite3
+      TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS: ${TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS:-5000}
+      TG_SYSTEM_LOG_LEVEL: ${TG_SYSTEM_LOG_LEVEL:-INFO}
       TG_SYSTEM_BACKUP_DIRECTORY: /backups
-      TG_SYSTEM_COMPANION_SYSTEM_PROMPT_PATH: /app/config/companion_system_prompt.txt
     volumes:
       - tg_system_data:/app/data
       - ./backups:/backups
