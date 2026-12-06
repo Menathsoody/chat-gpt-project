@@ -1,0 +1,52 @@
+"""Tests for database initialization and transaction behavior."""
+import pytest
+
+
+@pytest.mark.asyncio
+async def test_open_applies_initial_schema(database):
+    row = await database.fetch_one(
+        "SELECT version FROM schema_migrations WHERE version = ?",
+        (1,),
+    )
+    assert row is not None
+    assert row["version"] == 1
+
+    rows = await database.fetch_all(
+        "SELECT name FROM sqlite_master WHERE type = 'table'"
+    )
+    table_names = {row["name"] for row in rows}
+    assert {"users", "whitelist_entries", "user_blocks", "bot_activity"} <= table_names
+
+
+@pytest.mark.asyncio
+async def test_transaction_rolls_back_on_error(database):
+    with pytest.raises(RuntimeError, match="force rollback"):
+        async with database.transaction() as connection:
+            await connection.execute(
+                """INSERT INTO users (telegram_id, created_at, updated_at)
+                VALUES (?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')""",
+                (123456,),
+            )
+            raise RuntimeError("force rollback")
+
+    row = await database.fetch_one(
+        "SELECT telegram_id FROM users WHERE telegram_id = ?",
+        (123456,),
+    )
+    assert row is None
+
+
+@pytest.mark.asyncio
+async def test_execute_and_fetch(database):
+    affected = await database.execute(
+        """INSERT INTO users (telegram_id, created_at, updated_at)
+        VALUES (?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')""",
+        (987654,),
+    )
+    row = await database.fetch_one(
+        "SELECT telegram_id FROM users WHERE telegram_id = ?",
+        (987654,),
+    )
+    assert affected == 1
+    assert row is not None
+    assert row["telegram_id"] == 987654
