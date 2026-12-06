@@ -1,5 +1,6 @@
 """Tests for process registry and supervisor safety contracts."""
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -41,3 +42,37 @@ async def test_unknown_process_is_rejected(database) -> None:
         await manager.start("not-registered")
 
     await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_close_stops_all_children_when_event_logging_fails(database, monkeypatch):
+    async def fail_execute(*args, **kwargs):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(database, "execute", fail_execute)
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+
+    class FakeProcess:
+        def __init__(self, pid):
+            self.pid = pid
+            self.returncode = None
+            self.terminated = False
+
+        def terminate(self):
+            self.terminated = True
+            self.returncode = 0
+
+        async def wait(self):
+            return self.returncode
+
+    processes = []
+    for index, item in enumerate(manager._items.values(), start=1):
+        process = FakeProcess(index)
+        item.process = process
+        item.state = "running"
+        processes.append(process)
+
+    await asyncio.wait_for(manager.close(), timeout=1)
+
+    assert all(process.terminated for process in processes)
+    assert all(item.process is None for item in manager._items.values())
