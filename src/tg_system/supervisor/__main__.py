@@ -52,3 +52,14 @@ async def _run() -> None:
             await database.close()
         instance_lock.release()
 
+
+
+def main() -> None:
+    try:
+        asyncio.run(_run())
+    except KeyboardInterrupt:
+        logging.getLogger(__name__).info("Supervisor interrupted")
+
+
+if __name__ == "__main__":
+    main()
