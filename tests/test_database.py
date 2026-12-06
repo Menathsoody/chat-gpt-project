@@ -8,6 +8,8 @@ import stat
 import aiosqlite
 import pytest
 
+from tg_system.core.database import Database
+
 
 @pytest.mark.asyncio
 async def test_open_applies_initial_schema(database):
