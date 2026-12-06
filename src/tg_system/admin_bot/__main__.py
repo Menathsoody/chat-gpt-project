@@ -46,6 +46,7 @@ async def _run() -> None:
         BotCommand(command="unblock", description="Снять блокировку"),
         BotCommand(command="blocks", description="Посмотреть блокировки"),
         BotCommand(command="scores", description="Результаты CAPTCHA"),
+        BotCommand(command="anonymous_logs", description="Журнал анонимных сообщений"),
         BotCommand(command="stats", description="Статистика активности"),
         BotCommand(command="backup", description="Создать резервную копию"),
         BotCommand(command="pc", description="Мониторинг компьютера"),
