@@ -60,6 +60,8 @@ def test_child_environment_exposes_only_selected_bot_settings(database, monkeypa
     assert environment["TG_SYSTEM_COMPANION_BOT_TOKEN"] == "companion-secret"
     assert environment["TG_SYSTEM_COMPANION_API_KEY"] == "model-secret"
     assert environment["TG_SYSTEM_DISABLE_DOTENV"] == "1"
+    assert int(environment["TG_SYSTEM_SUPERVISOR_PID"]) > 0
+    assert float(environment["TG_SYSTEM_SUPERVISOR_CREATE_TIME"]) > 0
     assert "TG_SYSTEM_ANONYMOUS_BOT_TOKEN" not in environment
     assert "TG_SYSTEM_CAPTCHA_BOT_TOKEN" not in environment
     assert "TG_SYSTEM_ADMIN_BOT_TOKEN" not in environment
