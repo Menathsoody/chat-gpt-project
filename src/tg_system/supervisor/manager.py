@@ -272,6 +272,7 @@ class ProcessManager:
         for key in tuple(environment):
             if key.startswith("TG_SYSTEM_") and key not in allowed:
                 environment.pop(key)
+        environment["TG_SYSTEM_DISABLE_DOTENV"] = "1"
         return environment
 
     async def _spawn(self, item: _ManagedProcess, *, is_restart: bool) -> None:
