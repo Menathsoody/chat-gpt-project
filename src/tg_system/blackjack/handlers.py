@@ -55,7 +55,7 @@ def build_router(
     async def invite(message: Message, command: CommandObject) -> None:
         raw = (command.args or "").strip()
         if not raw.isascii() or not raw.isdecimal() or len(raw) > 19:
-            await message.answer("Формат: /invite <telegram_id>")
+            await message.answer("Формат: /create_lobby <telegram_id>")
             return
         telegram_id = int(raw)
         if not 0 < telegram_id <= 9_223_372_036_854_775_807:
@@ -72,7 +72,7 @@ def build_router(
             logger.info("Invitation saved; user %s must open the bot manually", telegram_id)
             await message.answer(
                 f"Приглашение для {telegram_id} сохранено. Пользователь должен сам "
-                "открыть бота и выполнить /start, чтобы бот мог ему написать."
+                "открыть бота и выполнить /join, чтобы бот мог ему написать."
             )
         else:
             await message.answer(f"Приглашение отправлено пользователю {telegram_id}.")
@@ -145,6 +145,7 @@ def build_router(
                 raise ValueError("Формат: /take 1 или /take 2.")
             choose_item(state, int(raw))
             await service.save_game(message.from_user.id, state)
+            await activity.touch(message.from_user.id)
             await message.answer(render_state(state))
         except ValueError as exc:
             await message.answer(str(exc))
