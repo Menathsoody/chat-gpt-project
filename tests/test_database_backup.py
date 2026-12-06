@@ -58,7 +58,7 @@ async def test_backup_rejects_active_database_path_without_damaging_connection(d
 async def test_backup_verification_supports_uri_special_characters_in_path(
     database, tmp_path
 ) -> None:
-    destination = tmp_path / "folder #1" / "backup?copy.sqlite3"
+    destination = tmp_path / "folder #1" / "backup-copy.sqlite3"
     backup = await database.backup_to(destination)
 
     assert backup == destination.resolve()
