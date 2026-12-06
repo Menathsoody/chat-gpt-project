@@ -1,5 +1,6 @@
 """Tests for CAPTCHA scheduling and idempotent scoring."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -66,3 +67,22 @@ async def test_expired_challenge_does_not_award_points(database) -> None:
 async def test_non_whitelisted_user_cannot_register(database) -> None:
     service = CaptchaService(database)
     assert not await service.register(33333)
+
+
+
+@pytest.mark.asyncio
+async def test_concurrent_correct_answers_award_exactly_one_point(database) -> None:
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: low, now=clock)
+    await AccessService(database).add_to_whitelist(44444, ("captcha",))
+    assert await service.register(44444)
+    clock.advance(hours=5)
+    assert await service.activate_due(44444) is not None
+
+    results = await asyncio.gather(
+        service.answer(44444, "0"),
+        service.answer(44444, "0"),
+    )
+
+    assert sorted(result["status"] for result in results) == ["correct", "inactive"]
+    assert await service.score(44444) == 1
