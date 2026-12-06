@@ -143,7 +143,7 @@ Stop the stack without deleting persistent data:
 docker compose down
 ```
 
-The named volume `tg_system_data` stores the SQLite database. Do not use `docker compose down -v` unless you intentionally want to delete that volume and its data.
+The named volume `tg_system_data` stores the SQLite database. The host directory `./backups` is mounted read-write into Admin Bot and read-only into Supervisor for restore operations. On Linux, create it before starting and grant UID/GID 10001 write access (for example, `mkdir -p backups && sudo chown 10001:10001 backups`). Do not use `docker compose down -v` unless you intentionally want to delete the database volume and its data.
 
 ### Verified offline database restore
 
@@ -162,7 +162,7 @@ For Docker deployments, place the backup in the project's `backups` directory an
 docker compose run --rm --no-deps supervisor python -m tg_system.core.restore_backup --backup /backups/your-backup.sqlite3 --confirm RESTORE
 ```
 
-The restore utility validates SQLite integrity and the supported schema version before replacing anything. If a database already exists, it first creates a timestamped `.pre-restore-*.sqlite3` safety copy in the persistent data directory. A failed validation leaves the configured database untouched. The Docker Supervisor service mounts `./backups` read-only at `/backups` for this maintenance operation.
+The restore utility validates SQLite integrity and the supported schema version before replacing anything. If a database already exists, it first creates a timestamped `.pre-restore-*.sqlite3` safety copy in the persistent data directory. A failed validation leaves the configured database untouched. The Docker Admin service writes backups to the host-mounted `./backups` directory using `TG_SYSTEM_BACKUP_DIRECTORY=/backups`; Supervisor mounts the same directory read-only at `/backups` for restore operations.
 
 ### llama.cpp connection from Docker
 
