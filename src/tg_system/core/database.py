@@ -211,11 +211,11 @@ class Database:
             flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
             try:
                 descriptor = os.open(self._path, flags, 0o600)
-            except FileExistsError:
+            except FileExistsError as exc:
                 if self._path.is_symlink() or not self._path.is_file():
                     raise RuntimeError(
                         "SQLite database path must be a regular, non-symlink file"
-                    )
+                    ) from exc
                 os.chmod(self._path, 0o600)
             else:
                 os.close(descriptor)
