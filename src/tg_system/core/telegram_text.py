@@ -17,6 +17,8 @@ def split_telegram_text(text: str, *, limit: int = 4000) -> list[str]:
     current_units = 0
     for character in text:
         units = 2 if ord(character) > 0xFFFF else 1
+        if units > limit:
+            raise ValueError("limit is too small for a Unicode code point")
         if current and current_units + units > limit:
             chunks.append("".join(current))
             current = []
