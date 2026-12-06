@@ -16,13 +16,34 @@ from tg_system.core.spam_guard import SpamGuard
 logger = logging.getLogger(__name__)
 
 
+class _SendPacer:
+    """Serialize outbound send starts to stay below Telegram's global rate limit."""
+
+    def __init__(self, interval_seconds: float = 0.05) -> None:
+        if interval_seconds < 0:
+            raise ValueError("interval_seconds must not be negative")
+        self._interval = interval_seconds
+        self._lock = asyncio.Lock()
+        self._next_send_at = 0.0
+
+    async def wait_turn(self) -> None:
+        loop = asyncio.get_running_loop()
+        async with self._lock:
+            delay = self._next_send_at - loop.time()
+            if delay > 0:
+                await asyncio.sleep(delay)
+            self._next_send_at = loop.time() + self._interval
+
+
 async def _send_message_with_rate_limit_retry(
     bot: Bot,
     recipient_id: int,
     text: str,
     reply_to_message_id: int | None,
+    pacer: _SendPacer,
 ) -> Message:
     """Retry an explicit Telegram 429 once; never retry ambiguous network failures."""
+    await pacer.wait_turn()
     try:
         return await bot.send_message(
             recipient_id,
@@ -37,6 +58,7 @@ async def _send_message_with_rate_limit_retry(
             exc.retry_after,
         )
         await asyncio.sleep(exc.retry_after)
+        await pacer.wait_turn()
         return await bot.send_message(
             recipient_id,
             text,
@@ -110,6 +132,7 @@ def build_router(
 ) -> Router:
     router = Router(name="anonymous")
     spam_guard = SpamGuard(database)
+    send_pacer = _SendPacer()
 
     async def enforce_spam_limit(message: Message) -> bool:
         if message.from_user is None:
@@ -193,6 +216,7 @@ def build_router(
                     recipient_id,
                     str(result["text"]),
                     recipient["reply_to_message_id"],
+                    send_pacer,
                 )
             except Exception:
                 failed += 1
