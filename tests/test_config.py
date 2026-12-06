@@ -19,3 +19,25 @@ def test_invalid_sqlite_timeout_is_rejected():
 def test_default_database_path_is_portable():
     settings = Settings(_env_file=None)
     assert settings.database_path.as_posix() == "data/tg_system.sqlite3"
+
+
+def test_managed_companion_requires_matching_api_host_and_port():
+    with pytest.raises(ValidationError, match="host and port must match"):
+        Settings(
+            _env_file=None,
+            companion_server_mode="managed",
+            companion_server_host="127.0.0.1",
+            companion_server_port=8081,
+            companion_api_base_url="http://127.0.0.1:8080",
+        )
+
+
+def test_managed_companion_accepts_matching_api_address():
+    settings = Settings(
+        _env_file=None,
+        companion_server_mode="managed",
+        companion_server_host="127.0.0.1",
+        companion_server_port=8081,
+        companion_api_base_url="http://127.0.0.1:8081",
+    )
+    assert settings.companion_server_mode == "managed"
