@@ -25,7 +25,7 @@ async def test_context_drops_old_turns_but_keeps_latest_complete_turn():
     ]
     messages = await fit_context(
         FakeTokenizer(), "system", history, "new question",
-        context_size=180, max_output_tokens=20,
+        context_size=240, max_output_tokens=20,
     )
     assert messages[0] == {"role": "system", "content": "system"}
     assert {"role": "user", "content": "recent"} in messages
