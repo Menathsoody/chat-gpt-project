@@ -129,7 +129,7 @@ def build_router(
                 f"• {name}: {state}; PID: {pid or '—'}; "
                 f"запуск: {started_at}; последняя авария: {crashed_at}"
             )
-        await message.answer("\\n".join(lines))
+        await message.answer("\n".join(lines))
 
     @router.message(Command("add"), owner_filter)
     async def add_user(message: Message, command: CommandObject) -> None:
