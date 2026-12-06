@@ -7,6 +7,7 @@ import signal
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
+from tg_system.supervisor.lock import SupervisorInstanceLock
 from tg_system.supervisor.manager import ProcessManager
 from tg_system.supervisor.registry import default_registry
 
@@ -14,22 +15,26 @@ from tg_system.supervisor.registry import default_registry
 async def _run() -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
+
+    instance_lock = SupervisorInstanceLock(settings.database_path)
+    instance_lock.acquire()
     database = Database(settings.database_path, settings.sqlite_busy_timeout_ms)
-    await database.open()
-    manager = ProcessManager(
-        database,
-        default_registry(),
-        stop_timeout=settings.supervisor_stop_timeout_seconds,
-        restart_limit=settings.supervisor_restart_limit,
-        restart_window=settings.supervisor_restart_window_seconds,
-        restart_delay=settings.supervisor_restart_delay_seconds,
-    )
-    monitor_task = asyncio.create_task(
-        manager.run_monitor(settings.supervisor_poll_interval_seconds),
-        name="process-supervisor",
-    )
-    loop = asyncio.get_running_loop()
+    manager: ProcessManager | None = None
     try:
+        await database.open()
+        manager = ProcessManager(
+            database,
+            default_registry(),
+            stop_timeout=settings.supervisor_stop_timeout_seconds,
+            restart_limit=settings.supervisor_restart_limit,
+            restart_window=settings.supervisor_restart_window_seconds,
+            restart_delay=settings.supervisor_restart_delay_seconds,
+        )
+        monitor_task = asyncio.create_task(
+            manager.run_monitor(settings.supervisor_poll_interval_seconds),
+            name="process-supervisor",
+        )
+        loop = asyncio.get_running_loop()
         try:
             loop.add_signal_handler(signal.SIGTERM, monitor_task.cancel)
         except (NotImplementedError, RuntimeError):
@@ -41,16 +46,9 @@ async def _run() -> None:
             if not monitor_task.cancelled():
                 raise
     finally:
-        await manager.close()
-        await database.close()
+        if manager is not None:
+            await manager.close()
+        if database.is_open:
+            await database.close()
+        instance_lock.release()
 
-
-def main() -> None:
-    try:
-        asyncio.run(_run())
-    except KeyboardInterrupt:
-        logging.getLogger(__name__).info("Supervisor interrupted")
-
-
-if __name__ == "__main__":
-    main()
