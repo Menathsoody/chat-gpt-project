@@ -149,7 +149,10 @@ class LlamaServerRuntime:
         try:
             await self._wait_until_ready()
         except BaseException:
-            await self.stop()
+            try:
+                await self.stop()
+            except Exception:
+                logger.exception("Could not stop llama-server after startup failure")
             raise
 
     def _health_url(self) -> str:
@@ -186,13 +189,16 @@ class LlamaServerRuntime:
 
     async def stop(self) -> None:
         process = self._process
-        self._process = None
-        if process is None or process.returncode is not None:
+        if process is None:
+            return
+        if process.returncode is not None:
+            self._process = None
             return
         try:
             process.terminate()
         except ProcessLookupError:
             await process.wait()
+            self._process = None
             return
         try:
             await asyncio.wait_for(process.wait(), timeout=self.shutdown_timeout)
@@ -203,4 +209,5 @@ class LlamaServerRuntime:
             except ProcessLookupError:
                 pass
             await process.wait()
+        self._process = None
         logger.info("Managed llama.cpp server stopped")
