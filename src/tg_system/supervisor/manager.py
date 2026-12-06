@@ -256,6 +256,24 @@ class ProcessManager:
         else:
             await self._commands.finish(command_id)
 
+    @staticmethod
+    def _child_environment(definition: ProcessDefinition) -> dict[str, str]:
+        """Pass shared settings and only the selected bot's configuration to a child."""
+        environment = os.environ.copy()
+        allowed = {
+            "TG_SYSTEM_DATABASE_PATH",
+            "TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS",
+            "TG_SYSTEM_LOG_LEVEL",
+        }
+        bot_prefix = f"TG_SYSTEM_{definition.name.upper()}_"
+        allowed.update(
+            key for key in environment if key.startswith(bot_prefix)
+        )
+        for key in tuple(environment):
+            if key.startswith("TG_SYSTEM_") and key not in allowed:
+                environment.pop(key)
+        return environment
+
     async def _spawn(self, item: _ManagedProcess, *, is_restart: bool) -> None:
         process = item.process
         if process is not None and process.returncode is None:
@@ -266,7 +284,7 @@ class ProcessManager:
         child = await asyncio.create_subprocess_exec(
             *argv,
             cwd=os.fspath(self._project_root),
-            env=os.environ.copy(),
+            env=self._child_environment(definition),
             stdin=asyncio.subprocess.DEVNULL,
             # Inherit the supervisor's streams so container logs include child logs.
         )
