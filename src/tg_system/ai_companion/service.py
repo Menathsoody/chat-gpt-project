@@ -60,6 +60,7 @@ class CompanionService:
         self._history_scan_limit = history_scan_limit
         self._queue: asyncio.Queue[_Request] = asyncio.Queue(maxsize=queue_maxsize)
         self._worker_count = worker_count
+        self._inflight_requests = 0
         self._workers: list[asyncio.Task[None]] = []
         self._user_locks: dict[int, tuple[asyncio.Lock, int]] = {}
         self._closing = False
@@ -105,12 +106,20 @@ class CompanionService:
             raise ValueError("Message cannot be empty")
         if len(text) > 4000:
             raise ValueError("Message is too long; maximum is 4000 characters")
-        if not await self._access.can_use(telegram_id, "companion"):
-            raise PermissionError("Access to AI Companion is blocked")
-        await self._access.ensure_user(telegram_id)
 
-        lock = self._acquire_user_lock(telegram_id)
+        # Count before the first await so even callers waiting on the same user's
+        # lock are bounded by the queue plus the active worker slots.
+        capacity = self._queue.maxsize + self._worker_count
+        if self._inflight_requests >= capacity:
+            raise QueueFullError("AI Companion request capacity is full")
+        self._inflight_requests += 1
+        lock: asyncio.Lock | None = None
         try:
+            if not await self._access.can_use(telegram_id, "companion"):
+                raise PermissionError("Access to AI Companion is blocked")
+            await self._access.ensure_user(telegram_id)
+
+            lock = self._acquire_user_lock(telegram_id)
             async with lock:
                 if self._closing or not self._workers:
                     raise RuntimeError("AI Companion is not accepting requests")
@@ -121,7 +130,9 @@ class CompanionService:
                     raise QueueFullError("AI Companion queue is full") from exc
                 return await future
         finally:
-            self._release_user_lock(telegram_id, lock)
+            if lock is not None:
+                self._release_user_lock(telegram_id, lock)
+            self._inflight_requests -= 1
 
     def _acquire_user_lock(self, telegram_id: int) -> asyncio.Lock:
         """Get a per-user lock and count this holder/waiter without an await gap."""
