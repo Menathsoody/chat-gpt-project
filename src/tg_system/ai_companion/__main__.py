@@ -28,6 +28,38 @@ def _install_sigterm_handler(loop: asyncio.AbstractEventLoop, task: asyncio.Task
         )
 
 
+async def _close_resources(
+    activity: ActivityTracker,
+    service: CompanionService | None,
+    client: LlamaCppClient | None,
+    bot: Bot | None,
+    runtime: LlamaServerRuntime | None,
+    database: Database,
+) -> None:
+    """Attempt every cleanup step even when an earlier resource fails."""
+    try:
+        await activity.close()
+    finally:
+        try:
+            if service is not None:
+                await service.close()
+        finally:
+            try:
+                if client is not None:
+                    await client.close()
+            finally:
+                try:
+                    if bot is not None:
+                        await bot.session.close()
+                finally:
+                    try:
+                        if runtime is not None:
+                            await runtime.stop()
+                    finally:
+                        if database.is_open:
+                            await database.close()
+
+
 async def _run() -> None:
     loop = asyncio.get_running_loop()
     current_task = asyncio.current_task()
@@ -91,17 +123,7 @@ async def _run() -> None:
             allowed_updates=dispatcher.resolve_used_update_types(),
         )
     finally:
-        await activity.close()
-        if service is not None:
-            await service.close()
-        if client is not None:
-            await client.close()
-        if bot is not None:
-            await bot.session.close()
-        if runtime is not None:
-            await runtime.stop()
-        if database.is_open:
-            await database.close()
+        await _close_resources(activity, service, client, bot, runtime, database)
 
 
 def main() -> None:
