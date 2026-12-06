@@ -338,17 +338,21 @@ class Database:
         """Execute one statement and commit it; return affected row count."""
         async with self._lock:
             connection = self._require_connection()
-            cursor = await connection.execute(query, parameters)
+            cursor = None
             try:
+                cursor = await connection.execute(query, parameters)
                 row_count = cursor.rowcount
-                try:
-                    await connection.commit()
-                except BaseException:
-                    await connection.rollback()
-                    raise
+                await connection.commit()
                 return row_count
+            except BaseException:
+                try:
+                    await connection.rollback()
+                except Exception:
+                    logger.exception("Could not roll back failed SQLite statement")
+                raise
             finally:
-                await cursor.close()
+                if cursor is not None:
+                    await cursor.close()
 
     async def fetch_one(
         self,
