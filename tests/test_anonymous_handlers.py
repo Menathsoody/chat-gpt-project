@@ -111,3 +111,35 @@ async def test_anonymous_send_does_not_retry_ambiguous_failures() -> None:
         await _send_message_with_rate_limit_retry(bot, 456, "hello", None)
 
     assert bot.calls == 1
+
+
+
+@pytest.mark.asyncio
+async def test_reply_mapping_finishes_before_handler_cancellation() -> None:
+    import asyncio
+
+    from tg_system.anonymous_bot.handlers import _record_delivery_cancellation_safe
+
+    service = FlakyAnonymousService(failures=0)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def delayed_record(
+        message_id: int, recipient_id: int, telegram_message_id: int
+    ) -> None:
+        service.calls.append((message_id, recipient_id, telegram_message_id))
+        started.set()
+        await release.wait()
+
+    service.record_delivery = delayed_record
+    task = asyncio.create_task(
+        _record_delivery_cancellation_safe(service, 12, 22, 32)
+    )
+    await asyncio.wait_for(started.wait(), timeout=1)
+    task.cancel()
+    release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=1)
+
+    assert service.calls == [(12, 22, 32)]
