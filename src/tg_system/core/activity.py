@@ -95,7 +95,7 @@ class ActivityTracker:
             if self._database.is_open:
                 await self._database.execute(
                     """UPDATE bot_activity
-                       SET ended_at = COALESCE(last_seen_at, started_at)
+                       SET ended_at = MAX(COALESCE(last_seen_at, started_at), started_at)
                        WHERE bot_name = ? AND ended_at IS NULL""",
                     (self._bot_name,),
                 )
