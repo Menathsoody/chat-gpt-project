@@ -84,7 +84,9 @@ The Admin Bot must be started separately from the Supervisor:
 python -m tg_system.supervisor
 ```
 
-Process start/stop/restart commands are queued in SQLite and handled by Supervisor. Queue recovery is **at-least-once**, not exactly-once: if Supervisor exits after a process action succeeds but before the command result is committed, that action may be attempted again after recovery. In particular, a queued `restart` can cause an additional restart. Per-bot OS locks prevent two instances from polling Telegram simultaneously, but they do not make process actions exactly-once.
+Process start/stop/restart commands are queued in SQLite and handled by Supervisor.
+
+The queue provides **at-least-once execution**, not exactly-once execution: if Supervisor exits after a process action but before saving the command result, the in-flight command is retried after recovery. Process actions are designed to converge safely: managed children watch the exact Supervisor parent identity and exit after parent loss, while per-bot OS locks prevent two instances from polling Telegram for the same bot/database. During recovery a replacement child may wait briefly for the previous child to release its lock. A command marked `done` means the Supervisor completed the requested lifecycle operation; it is not a guarantee that the Telegram bot will remain healthy afterward. Queue recovery is **at-least-once**, not exactly-once: if Supervisor exits after a process action succeeds but before the command result is committed, that action may be attempted again after recovery. In particular, a queued `restart` can cause an additional restart. Per-bot OS locks prevent two instances from polling Telegram simultaneously, but they do not make process actions exactly-once.
 
 
 ## CAPTCHA Challenge Bot
