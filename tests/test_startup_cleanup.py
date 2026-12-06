@@ -1,0 +1,110 @@
+"""Startup failure cleanup tests for independently launched bots."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from tg_system.admin_bot import __main__ as admin_main
+from tg_system.anonymous_bot import __main__ as anonymous_main
+from tg_system.captcha_bot import __main__ as captcha_main
+
+
+class _FakeDatabase:
+    def __init__(self, *_args, **_kwargs):
+        self.is_open = False
+        self.closed = False
+
+    async def open(self):
+        self.is_open = True
+
+    async def close(self):
+        self.closed = True
+        self.is_open = False
+
+
+class _FakeActivity:
+    def __init__(self, *_args, **_kwargs):
+        self.closed = False
+
+    async def close(self):
+        self.closed = True
+
+
+def _raise_invalid_token(**_kwargs):
+    raise ValueError("invalid test token")
+
+
+@pytest.mark.asyncio
+async def test_admin_closes_database_if_bot_construction_fails(monkeypatch):
+    database = _FakeDatabase()
+    monkeypatch.setattr(
+        admin_main,
+        "get_settings",
+        lambda: SimpleNamespace(
+            admin_bot_token="invalid",
+            owner_telegram_id=1,
+            log_level="INFO",
+            database_path="unused.sqlite3",
+            sqlite_busy_timeout_ms=5000,
+        ),
+    )
+    monkeypatch.setattr(admin_main, "configure_logging", lambda _level: None)
+    monkeypatch.setattr(admin_main, "Database", lambda *_args, **_kwargs: database)
+    monkeypatch.setattr(admin_main, "Bot", _raise_invalid_token)
+
+    with pytest.raises(ValueError, match="invalid test token"):
+        await admin_main._run()
+
+    assert database.closed
+
+
+@pytest.mark.asyncio
+async def test_anonymous_closes_database_if_bot_construction_fails(monkeypatch):
+    database = _FakeDatabase()
+    activity = _FakeActivity()
+    monkeypatch.setattr(
+        anonymous_main,
+        "get_settings",
+        lambda: SimpleNamespace(
+            anonymous_bot_token="invalid",
+            log_level="INFO",
+            database_path="unused.sqlite3",
+            sqlite_busy_timeout_ms=5000,
+        ),
+    )
+    monkeypatch.setattr(anonymous_main, "configure_logging", lambda _level: None)
+    monkeypatch.setattr(anonymous_main, "Database", lambda *_args, **_kwargs: database)
+    monkeypatch.setattr(anonymous_main, "ActivityTracker", lambda *_args: activity)
+    monkeypatch.setattr(anonymous_main, "Bot", _raise_invalid_token)
+
+    with pytest.raises(ValueError, match="invalid test token"):
+        await anonymous_main._run()
+
+    assert activity.closed
+    assert database.closed
+
+
+@pytest.mark.asyncio
+async def test_captcha_closes_database_if_bot_construction_fails(monkeypatch):
+    database = _FakeDatabase()
+    activity = _FakeActivity()
+    monkeypatch.setattr(
+        captcha_main,
+        "get_settings",
+        lambda: SimpleNamespace(
+            captcha_bot_token="invalid",
+            log_level="INFO",
+            database_path="unused.sqlite3",
+            sqlite_busy_timeout_ms=5000,
+        ),
+    )
+    monkeypatch.setattr(captcha_main, "configure_logging", lambda _level: None)
+    monkeypatch.setattr(captcha_main, "Database", lambda *_args, **_kwargs: database)
+    monkeypatch.setattr(captcha_main, "ActivityTracker", lambda *_args: activity)
+    monkeypatch.setattr(captcha_main, "Bot", _raise_invalid_token)
+
+    with pytest.raises(ValueError, match="invalid test token"):
+        await captcha_main._run()
+
+    assert activity.closed
+    assert database.closed
