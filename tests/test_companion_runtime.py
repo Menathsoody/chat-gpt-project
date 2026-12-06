@@ -191,3 +191,30 @@ async def test_managed_health_probe_ignores_environment_proxy(monkeypatch) -> No
     await runtime._wait_until_ready()
 
     assert options["trust_env"] is False
+
+
+
+@pytest.mark.asyncio
+async def test_stop_keeps_process_reference_when_termination_fails():
+    runtime = make_runtime(None, "llama-server")
+
+    class Process:
+        returncode = None
+
+        def terminate(self):
+            raise PermissionError("termination denied")
+
+        async def wait(self):
+            self.returncode = 0
+            return 0
+
+    process = Process()
+    runtime._process = process
+
+    with pytest.raises(PermissionError, match="termination denied"):
+        await runtime.stop()
+
+    assert runtime._process is process
+    process.terminate = lambda: None
+    await runtime.stop()
+    assert runtime._process is None
