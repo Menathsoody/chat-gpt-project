@@ -8,6 +8,7 @@ from aiogram import Bot, Dispatcher
 from tg_system.captcha_bot.handlers import build_router
 from tg_system.captcha_bot.scheduler import run_scheduler
 from tg_system.captcha_bot.service import CaptchaService
+from tg_system.core.activity import ActivityTracker
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
@@ -24,7 +25,8 @@ async def _run() -> None:
     bot = Bot(token=settings.captcha_bot_token)
     dispatcher = Dispatcher()
     service = CaptchaService(database)
-    dispatcher.include_router(build_router(database, service))
+    activity = ActivityTracker(database, "captcha")
+    dispatcher.include_router(build_router(database, service, activity))
     scheduler = asyncio.create_task(run_scheduler(bot, service), name="captcha-scheduler")
     try:
         await dispatcher.start_polling(
@@ -37,6 +39,7 @@ async def _run() -> None:
             await scheduler
         except asyncio.CancelledError:
             pass
+        await activity.close()
         await bot.session.close()
         await database.close()
 
