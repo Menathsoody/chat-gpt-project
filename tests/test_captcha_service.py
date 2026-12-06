@@ -361,3 +361,59 @@ async def test_active_captcha_allows_unlimited_incorrect_attempts(database) -> N
     result = await service.answer(90909, "42")
     assert result["status"] == "correct"
     assert result["points"] == 1
+
+
+
+@pytest.mark.asyncio
+async def test_failed_or_ambiguous_delivery_keeps_same_active_challenge(database):
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: 42, now=clock)
+    await AccessService(database).add_to_whitelist(91919, ("captcha",))
+    assert await service.register(91919)
+    clock.advance(hours=5)
+
+    challenge = await service.activate_due(91919)
+    assert challenge == (42, "2026-12-06T17:30:00+00:00")
+    await service.defer_failed_delivery(
+        91919,
+        challenge_number=challenge[0],
+        task_expires_at=challenge[1],
+    )
+
+    state = await database.fetch_one(
+        """SELECT task_status, challenge_number, task_expires_at, task_message_id,
+                  next_task_at
+           FROM captcha_state WHERE telegram_id = ?""",
+        (91919,),
+    )
+    assert state["task_status"] == "active"
+    assert state["challenge_number"] == 42
+    assert state["task_expires_at"] == challenge[1]
+    assert state["task_message_id"] is None
+    assert state["next_task_at"] == "2026-12-06T17:01:00+00:00"
+
+    # The user can still answer if Telegram accepted the first send but its
+    # response was lost; the retry is delayed rather than invalidating the number.
+    assert (await service.answer(91919, "42"))["status"] == "correct"
+
+
+@pytest.mark.asyncio
+async def test_failed_delivery_retries_same_challenge_after_delay(database):
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: 42, now=clock)
+    await AccessService(database).add_to_whitelist(92929, ("captcha",))
+    assert await service.register(92929)
+    clock.advance(hours=5)
+
+    challenge = await service.activate_due(92929)
+    assert challenge is not None
+    await service.defer_failed_delivery(
+        92929,
+        challenge_number=challenge[0],
+        task_expires_at=challenge[1],
+    )
+
+    assert await service.due_user_ids() == []
+    clock.advance(minutes=1)
+    assert await service.due_user_ids() == [92929]
+    assert await service.activate_due(92929) == challenge
