@@ -65,7 +65,7 @@ def build_router(
         try:
             await message.bot.send_message(
                 telegram_id,
-                "Владелец пригласил тебя в Blackjack. Открой бота и нажми /start, "
+                "Владелец пригласил тебя в Blackjack. Открой бота и нажми /join, "
                 "затем /play для одиночной игры против трёх соперников.",
             )
         except Exception:
@@ -77,6 +77,7 @@ def build_router(
         else:
             await message.answer(f"Приглашение отправлено пользователю {telegram_id}.")
 
+    @router.message(Command("join"))
     @router.message(CommandStart())
     async def start(message: Message) -> None:
         if message.chat.type != "private" or message.from_user is None:
