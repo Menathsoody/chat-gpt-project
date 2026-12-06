@@ -177,9 +177,9 @@ async def test_anonymous_send_pacer_respects_per_chat_limit() -> None:
     loop = asyncio.get_running_loop()
     started: list[float] = []
 
-    await pacer.wait_turn(telegram_id := 12345)
+    await pacer.wait_turn(12345)
     started.append(loop.time())
-    await pacer.wait_turn(telegram_id)
+    await pacer.wait_turn(12345)
     started.append(loop.time())
 
     assert started[1] - started[0] >= 0.08
