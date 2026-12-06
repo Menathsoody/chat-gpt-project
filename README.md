@@ -58,7 +58,7 @@ Run it from the project root after installing the package:
 python -m tg_system.supervisor
 ```
 
-The bot entry-point modules are added in their respective implementation stages. Until then, the supervisor infrastructure and command queue can be tested, but bot processes cannot yet be launched.
+Admin, Anonymous and CAPTCHA bot entry points are now present. AI Companion remains a later implementation stage; do not start a process whose application module is not yet implemented.
 
 Supervisor settings use the `TG_SYSTEM_SUPERVISOR_*` environment prefix. See `.env.example` for the available defaults.
 
