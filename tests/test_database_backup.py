@@ -82,3 +82,15 @@ async def test_backup_rejects_foreign_key_violations(database, tmp_path) -> None
         await database.backup_to(destination)
 
     assert not destination.exists()
+
+
+
+@pytest.mark.asyncio
+async def test_backup_rejects_active_database_sidecars(database) -> None:
+    for suffix in ("-wal", "-shm"):
+        destination = database.path.with_name(database.path.name + suffix)
+        with pytest.raises(ValueError, match="active database file or its sidecars"):
+            await database.backup_to(destination)
+
+    row = await database.fetch_one("SELECT 1 AS value")
+    assert row["value"] == 1
