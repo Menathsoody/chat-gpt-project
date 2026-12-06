@@ -79,11 +79,11 @@ def restore_database(backup_path: Path, database_path: Path) -> Path | None:
             _verify_database(source, label="Backup")
             _copy_database(source, temporary)
 
-        with sqlite3.connect(temporary) as restored:
+        with closing(sqlite3.connect(temporary)) as restored:
             _verify_database(restored, label="Restored temporary database")
 
         if database_path.exists():
-            with sqlite3.connect(database_path, timeout=5.0) as current:
+            with closing(sqlite3.connect(database_path, timeout=5.0)) as current:
                 checkpoint = current.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
                 if checkpoint is not None and checkpoint[0] != 0:
                     raise RuntimeError(
