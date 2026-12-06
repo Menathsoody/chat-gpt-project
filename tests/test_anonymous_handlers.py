@@ -2,9 +2,9 @@
 
 import asyncio
 
+import pytest
 from aiogram.exceptions import TelegramRetryAfter
 from aiogram.methods import SendMessage
-import pytest
 
 from tg_system.anonymous_bot.handlers import (
     _deliver_to_recipient_cancellation_safe,
