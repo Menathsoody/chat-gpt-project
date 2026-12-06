@@ -13,7 +13,11 @@ from tg_system.core.database import Database
 logger = logging.getLogger(__name__)
 
 
-def build_router(database: Database, service: AnonymousService, activity: ActivityTracker) -> Router:
+def build_router(
+    database: Database,
+    service: AnonymousService,
+    activity: ActivityTracker,
+) -> Router:
     router = Router(name="anonymous")
 
     @router.message(CommandStart())
