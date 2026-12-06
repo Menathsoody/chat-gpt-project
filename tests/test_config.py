@@ -43,6 +43,36 @@ def test_managed_companion_accepts_matching_api_address():
     assert settings.companion_server_mode == "managed"
 
 
+def test_non_loopback_external_companion_requires_api_key():
+    with pytest.raises(ValidationError, match="API_KEY is required"):
+        Settings(_env_file=None, companion_api_base_url="http://model-host:8080")
+
+
+def test_non_loopback_external_companion_accepts_api_key():
+    settings = Settings(
+        _env_file=None,
+        companion_api_base_url="http://model-host:8080",
+        companion_api_key="local-secret",
+    )
+    assert settings.companion_api_key == "local-secret"
+
+
+def test_managed_companion_cannot_bind_public_interface_without_api_key():
+    with pytest.raises(ValidationError, match="API_KEY is required"):
+        Settings(
+            _env_file=None,
+            companion_server_mode="managed",
+            companion_server_host="0.0.0.0",
+            companion_server_port=8080,
+            companion_api_base_url="http://0.0.0.0:8080",
+        )
+
+
+def test_loopback_companion_does_not_require_api_key():
+    settings = Settings(_env_file=None, companion_api_base_url="http://[::1]:8080")
+    assert settings.companion_api_key is None
+
+
 def test_backup_directory_is_configurable():
     settings = Settings(_env_file=None, backup_directory="custom-backups")
     assert settings.backup_directory.as_posix() == "custom-backups"
