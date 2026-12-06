@@ -1,0 +1,87 @@
+"""Tests for CAPTCHA scheduler delivery failure handling."""
+
+import asyncio
+
+import pytest
+
+from tg_system.captcha_bot.scheduler import run_scheduler
+
+
+class FakeService:
+    def __init__(self, *, save_error: bool = False) -> None:
+        self.save_error = save_error
+        self.deferred: list[tuple[int, int, str]] = []
+        self.saved: list[tuple[int, int, str]] = []
+
+    async def expire_due(self):
+        return []
+
+    async def due_user_ids(self):
+        return [12345]
+
+    async def activate_due(self, telegram_id: int):
+        return (42, "2026-12-06T13:00:00+00:00")
+
+    async def set_task_message_id(
+        self, telegram_id: int, message_id: int, *,
+        challenge_number: int, task_expires_at: str
+    ) -> bool:
+        if self.save_error:
+            raise RuntimeError("database unavailable")
+        self.saved.append((telegram_id, message_id, task_expires_at))
+        return True
+
+    async def defer_failed_delivery(
+        self, telegram_id: int, *, challenge_number: int, task_expires_at: str
+    ) -> None:
+        self.deferred.append((telegram_id, challenge_number, task_expires_at))
+
+
+class FakeBot:
+    def __init__(self, *, send_error: bool = False) -> None:
+        self.send_error = send_error
+        self.sent: list[tuple[int, str]] = []
+
+    async def send_message(self, chat_id: int, text: str):
+        if self.send_error:
+            raise RuntimeError("Telegram unavailable")
+        self.sent.append((chat_id, text))
+        return type("SentMessage", (), {"message_id": 987})()
+
+
+@pytest.mark.asyncio
+async def test_database_failure_after_send_does_not_invalidate_delivered_challenge(
+    monkeypatch,
+) -> None:
+    service = FakeService(save_error=True)
+    bot = FakeBot()
+
+    async def stop_after_iteration(_delay: float) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "sleep", stop_after_iteration)
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_scheduler(bot, service, interval=1)
+
+    assert len(bot.sent) == 1
+    assert service.deferred == []
+
+
+@pytest.mark.asyncio
+async def test_telegram_send_failure_defers_challenge_for_retry(monkeypatch) -> None:
+    service = FakeService()
+    bot = FakeBot(send_error=True)
+
+    async def stop_after_iteration(_delay: float) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "sleep", stop_after_iteration)
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_scheduler(bot, service, interval=1)
+
+    assert bot.sent == []
+    assert service.deferred == [
+        (12345, 42, "2026-12-06T13:00:00+00:00")
+    ]
