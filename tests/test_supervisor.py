@@ -80,6 +80,71 @@ async def test_close_stops_all_children_when_event_logging_fails(database, monke
 
 
 @pytest.mark.asyncio
+async def test_start_survives_process_event_logging_failure(database, monkeypatch):
+    async def fail_execute(*args, **kwargs):
+        raise RuntimeError("database unavailable")
+
+    class FakeProcess:
+        pid = 4321
+        returncode = None
+
+        def terminate(self):
+            self.returncode = 0
+
+        async def wait(self):
+            return self.returncode
+
+    process = FakeProcess()
+
+    async def fake_create_subprocess_exec(*args, **kwargs):
+        return process
+
+    monkeypatch.setattr(database, "execute", fail_execute)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+
+    started = await manager.start("captcha")
+    assert started.state == "running"
+    assert started.pid == 4321
+
+    stopped = await manager.stop("captcha")
+    assert stopped.state == "stopped"
+
+
+@pytest.mark.asyncio
+async def test_monitor_restarts_child_when_crash_event_cannot_be_saved(
+    database, monkeypatch
+):
+    async def fail_execute(*args, **kwargs):
+        raise RuntimeError("database unavailable")
+
+    class ExitedProcess:
+        pid = 1234
+        returncode = 1
+
+    manager = ProcessManager(
+        database, default_registry(), project_root=Path.cwd(), restart_delay=0
+    )
+    manager._items["captcha"].process = ExitedProcess()
+    manager._items["captcha"].state = "running"
+    spawned = False
+
+    async def fake_spawn(item, *, is_restart):
+        nonlocal spawned
+        spawned = is_restart
+        item.state = "running"
+        item.process = None
+
+    monkeypatch.setattr(database, "execute", fail_execute)
+    monkeypatch.setattr(manager, "_spawn", fake_spawn)
+
+    await manager.monitor_once()
+
+    assert spawned
+    assert manager._items["captcha"].state == "running"
+
+
+@pytest.mark.asyncio
 async def test_admin_stop_is_not_blocked_by_restart_backoff(database, monkeypatch):
     manager = ProcessManager(
         database,
