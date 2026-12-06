@@ -2,7 +2,7 @@
 
 import pytest
 
-from tg_system.ai_companion.handlers import split_telegram_text
+from tg_system.core.telegram_text import split_telegram_text
 
 
 def test_split_telegram_text_respects_utf16_limit_for_astral_characters() -> None:
