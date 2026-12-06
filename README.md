@@ -156,7 +156,9 @@ For NVIDIA GPU access with managed mode, install a compatible NVIDIA driver and 
 docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
 ```
 
-The GPU override reserves all available NVIDIA GPUs for the Supervisor container. It does not install drivers or the NVIDIA Container Toolkit. If GPU access is not available, use CPU settings or external mode.
+The GPU override reserves all available NVIDIA GPUs for the Supervisor container. It does not install drivers or the NVIDIA Container Toolkit. If GPU access is not available, use CPU settings or external mode. A managed server in this Linux container requires a Linux `llama-server` executable; a Windows `llama-server.exe` cannot run inside this Linux image.
+
+When Admin Bot runs in Docker, `/pc` reports metrics visible from its container, not a complete view of the Docker host. GPU telemetry may be unavailable there. Use host-level monitoring when you need physical host temperatures or full GPU telemetry.
 
 SQLite should remain on the local Docker named volume. Do not place the database on an arbitrary network filesystem shared by multiple hosts.
 
