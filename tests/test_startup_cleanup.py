@@ -130,6 +130,10 @@ async def test_companion_cleanup_attempts_all_resources_after_activity_failure()
         def __init__(self):
             self.session = Resource("bot")
 
+    class RuntimeResource(Resource):
+        async def stop(self):
+            closed.append(self.name)
+
     class DatabaseResource:
         is_open = True
 
@@ -140,7 +144,7 @@ async def test_companion_cleanup_attempts_all_resources_after_activity_failure()
     service = Resource("service")
     client = Resource("client")
     bot = BotResource()
-    runtime = Resource("runtime")
+    runtime = RuntimeResource("runtime")
     database = DatabaseResource()
 
     with pytest.raises(RuntimeError, match="activity close failed"):
