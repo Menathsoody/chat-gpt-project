@@ -2,7 +2,11 @@
 
 import pytest
 
-from tg_system.admin_bot.handlers import process_status_lines
+from tg_system.admin_bot.handlers import (
+    _parse_anonymous_log_limit,
+    _parse_telegram_id,
+    process_status_lines,
+)
 from tg_system.core.bot_lock import BotInstanceLock
 
 
@@ -94,3 +98,18 @@ async def test_stopped_process_does_not_report_stale_pid(database):
     lines = await process_status_lines(database)
 
     assert lines[3].startswith("• captcha: остановлен; PID: —;")
+
+def test_admin_numeric_parsers_accept_ascii_digits_and_reject_unicode_digits():
+    assert _parse_telegram_id("123456789") == 123456789
+    assert _parse_telegram_id("0") is None
+    assert _parse_telegram_id("9223372036854775808") is None
+    assert _parse_telegram_id("²") is None
+    assert _parse_telegram_id("１２３") is None
+
+    assert _parse_anonymous_log_limit("20") == 20
+    assert _parse_anonymous_log_limit("1") == 1
+    assert _parse_anonymous_log_limit("100") == 100
+    assert _parse_anonymous_log_limit("0") is None
+    assert _parse_anonymous_log_limit("101") is None
+    assert _parse_anonymous_log_limit("²") is None
+
