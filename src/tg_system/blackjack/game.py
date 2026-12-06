@@ -142,6 +142,8 @@ def _resolve_round(state: dict[str, Any], rng: random.Random) -> None:
 def player_hit(state: dict[str, Any], rng: random.Random | None = None) -> None:
     if state["finished"] or state["phase"] != "player":
         raise ValueError("Сейчас нельзя брать карту.")
+    if state.get("pending_dice") is not None:
+        raise ValueError("Сначала выбери карту Костей командой /dice 1 или /dice 2.")
     rng = rng or random.Random()
     state["player"]["cards"].append(_draw(state, rng))
     if hand_total(state["player"]["cards"]) > 21:
@@ -151,6 +153,8 @@ def player_hit(state: dict[str, Any], rng: random.Random | None = None) -> None:
 def player_stand(state: dict[str, Any], rng: random.Random | None = None) -> None:
     if state["finished"] or state["phase"] != "player":
         raise ValueError("Сейчас нельзя завершить ход.")
+    if state.get("pending_dice") is not None:
+        raise ValueError("Сначала выбери карту Костей командой /dice 1 или /dice 2.")
     _resolve_round(state, rng or random.Random())
 
 
