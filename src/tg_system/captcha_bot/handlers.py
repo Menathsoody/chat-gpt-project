@@ -43,7 +43,10 @@ def build_router(database: Database, service: CaptchaService, activity: Activity
         status = result["status"]
         task_message_id = result.get("message_id")
         reply = (
-            ReplyParameters(message_id=int(task_message_id))
+            ReplyParameters(
+                message_id=int(task_message_id),
+                allow_sending_without_reply=True,
+            )
             if task_message_id is not None else None
         )
         if status == "correct":
