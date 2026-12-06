@@ -158,3 +158,25 @@ async def test_execute_rolls_back_when_statement_execution_fails(database):
         "SELECT created_at FROM users WHERE telegram_id = ?", (246810,)
     )
     assert row["created_at"] == "2026-01-01T00:00:00Z"
+
+
+
+@pytest.mark.asyncio
+async def test_database_open_rejects_directory_as_database_path(tmp_path) -> None:
+    directory = tmp_path / "not-a-database"
+    directory.mkdir()
+    database = Database(directory)
+
+    with pytest.raises(RuntimeError, match="must be a regular file"):
+        await database.open()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink permissions vary on Windows")
+async def test_database_open_rejects_symlink_path(database, tmp_path) -> None:
+    link = tmp_path / "database-link.sqlite3"
+    link.symlink_to(database.path)
+
+    linked_database = Database(link)
+    with pytest.raises(RuntimeError, match="must not be a symlink"):
+        await linked_database.open()
