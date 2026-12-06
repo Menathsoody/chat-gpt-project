@@ -154,7 +154,7 @@ def test_remote_client_keeps_explicit_proxy_environment_support(monkeypatch) -> 
     fake = FakeAsyncClient()
     monkeypatch.setattr(
         "tg_system.ai_companion.client.httpx.AsyncClient",
-        lambda **kwargs: fake,
+        lambda **kwargs: setattr(fake, "options", kwargs) or fake,
     )
 
     LlamaCppClient("https://model.example:8443", api_key="secret")
