@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from tg_system.ai_companion.client import LlamaCppClient
-from tg_system.ai_companion.context import ContextTooLargeError, fit_context
+from tg_system.ai_companion.context import fit_context
 from tg_system.core.access import AccessService
 from tg_system.core.database import Database
 
