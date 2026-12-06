@@ -1,6 +1,7 @@
 """Async SQLite access and versioned schema migrations."""
 import asyncio
 import logging
+import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -134,6 +135,44 @@ class Database:
             raise
 
         logger.info("Database connection opened: %s", self._path.name)
+
+    async def backup_to(self, destination: Path) -> Path:
+        """Create and verify a consistent SQLite online backup."""
+        connection = self._require_connection()
+        destination = destination.resolve()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(destination.name + ".tmp")
+        if temporary.exists():
+            temporary.unlink()
+
+        async with self._lock:
+            target = sqlite3.connect(temporary, check_same_thread=False)
+            try:
+                await connection.backup(target)
+                target.commit()
+            except BaseException:
+                target.close()
+                temporary.unlink(missing_ok=True)
+                raise
+            else:
+                target.close()
+
+        try:
+            def verify() -> None:
+                check = sqlite3.connect(f"file:{temporary.as_posix()}?mode=ro", uri=True)
+                try:
+                    result = check.execute("PRAGMA integrity_check").fetchone()
+                    if result is None or result[0] != "ok":
+                        raise RuntimeError("SQLite backup integrity check failed")
+                finally:
+                    check.close()
+
+            await asyncio.to_thread(verify)
+            temporary.replace(destination)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+        return destination
 
     async def close(self) -> None:
         """Close the connection after application tasks have stopped."""
