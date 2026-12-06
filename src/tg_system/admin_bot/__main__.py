@@ -23,40 +23,48 @@ async def _run() -> None:
 
     configure_logging(settings.log_level)
     database = Database(settings.database_path, settings.sqlite_busy_timeout_ms)
-    await database.open()
-    bot = Bot(token=settings.admin_bot_token)
-    dispatcher = Dispatcher()
-    registry = default_registry()
-    queue = SupervisorCommandQueue(database, registry)
-    dispatcher.include_router(
-        build_router(database, settings.owner_telegram_id, queue, settings.backup_directory)
-    )
-    commands = [
-        BotCommand(command="start", description="Открыть панель управления"),
-        BotCommand(command="help", description="Список команд"),
-        BotCommand(command="bots", description="Состояние всех ботов"),
-        BotCommand(command="startbot", description="Запустить бота"),
-        BotCommand(command="stopbot", description="Остановить бота"),
-        BotCommand(command="restartbot", description="Перезапустить бота"),
-        BotCommand(command="add", description="Добавить в whitelist"),
-        BotCommand(command="remove", description="Удалить из whitelist"),
-        BotCommand(command="check", description="Проверить пользователя"),
-        BotCommand(command="list", description="Список whitelist"),
-        BotCommand(command="block", description="Заблокировать пользователя"),
-        BotCommand(command="unblock", description="Снять блокировку"),
-        BotCommand(command="blocks", description="Посмотреть блокировки"),
-        BotCommand(command="scores", description="Результаты CAPTCHA"),
-        BotCommand(command="anonymous_logs", description="Журнал анонимных сообщений"),
-        BotCommand(command="stats", description="Статистика активности"),
-        BotCommand(command="backup", description="Создать резервную копию"),
-        BotCommand(command="pc", description="Мониторинг компьютера"),
-    ]
+    bot: Bot | None = None
     try:
+        await database.open()
+        bot = Bot(token=settings.admin_bot_token)
+        dispatcher = Dispatcher()
+        registry = default_registry()
+        queue = SupervisorCommandQueue(database, registry)
+        dispatcher.include_router(
+            build_router(database, settings.owner_telegram_id, queue, settings.backup_directory)
+        )
+        commands = [
+            BotCommand(command="start", description="Открыть панель управления"),
+            BotCommand(command="help", description="Список команд"),
+            BotCommand(command="bots", description="Состояние всех ботов"),
+            BotCommand(command="startbot", description="Запустить бота"),
+            BotCommand(command="stopbot", description="Остановить бота"),
+            BotCommand(command="restartbot", description="Перезапустить бота"),
+            BotCommand(command="add", description="Добавить в whitelist"),
+            BotCommand(command="remove", description="Удалить из whitelist"),
+            BotCommand(command="check", description="Проверить пользователя"),
+            BotCommand(command="list", description="Список whitelist"),
+            BotCommand(command="block", description="Заблокировать пользователя"),
+            BotCommand(command="unblock", description="Снять блокировку"),
+            BotCommand(command="blocks", description="Посмотреть блокировки"),
+            BotCommand(command="scores", description="Результаты CAPTCHA"),
+            BotCommand(command="anonymous_logs", description="Журнал анонимных сообщений"),
+            BotCommand(command="stats", description="Статистика активности"),
+            BotCommand(command="backup", description="Создать резервную копию"),
+            BotCommand(command="pc", description="Мониторинг компьютера"),
+        ]
         await bot.set_my_commands(commands)
-        await dispatcher.start_polling(bot, allowed_updates=dispatcher.resolve_used_update_types())
+        await dispatcher.start_polling(
+            bot,
+            allowed_updates=dispatcher.resolve_used_update_types(),
+        )
     finally:
-        await bot.session.close()
-        await database.close()
+        try:
+            if bot is not None:
+                await bot.session.close()
+        finally:
+            if database.is_open:
+                await database.close()
 
 
 def main() -> None:
