@@ -45,8 +45,14 @@ class CaptchaService:
                JOIN whitelist_entries AS w
                  ON w.telegram_id = s.telegram_id AND w.bot_name = 'captcha'
                WHERE s.task_status = 'waiting' AND s.next_task_at <= ?
+                 AND NOT EXISTS (
+                   SELECT 1 FROM user_blocks AS b
+                   WHERE b.telegram_id = s.telegram_id
+                     AND (b.bot_name IS NULL OR b.bot_name = 'captcha')
+                     AND (b.expires_at IS NULL OR b.expires_at > ?)
+                 )
                ORDER BY s.next_task_at LIMIT ?""",
-            (self._iso(self._now()), limit),
+            (self._iso(self._now()), self._iso(self._now()), limit),
         )
         return [int(row["telegram_id"]) for row in rows]
 
@@ -65,9 +71,15 @@ class CaptchaService:
                      AND EXISTS (
                        SELECT 1 FROM whitelist_entries
                        WHERE telegram_id = ? AND bot_name = 'captcha'
+                     )
+                     AND NOT EXISTS (
+                       SELECT 1 FROM user_blocks
+                       WHERE telegram_id = ?
+                         AND (bot_name IS NULL OR bot_name = 'captcha')
+                         AND (expires_at IS NULL OR expires_at > ?)
                      )""",
                 (number, self._iso(expires), self._iso(now), telegram_id,
-                 self._iso(now), telegram_id),
+                 self._iso(now), telegram_id, telegram_id, self._iso(now)),
             )
             activated = cursor.rowcount == 1
             await cursor.close()
@@ -145,11 +157,12 @@ class CaptchaService:
             telegram_id = int(row["telegram_id"])
             async with self._database.transaction() as connection:
                 next_at = self._iso(self._now() + self._interval())
-                await self._close_task(connection, telegram_id, next_at, self._now())
-            expired.append({
-                "telegram_id": telegram_id,
-                "message_id": int(row["task_message_id"]) if row["task_message_id"] else None,
-            })
+                closed = await self._close_task(connection, telegram_id, next_at, self._now())
+            if closed:
+                expired.append({
+                    "telegram_id": telegram_id,
+                    "message_id": int(row["task_message_id"]) if row["task_message_id"] else None,
+                })
         return expired
 
     async def defer_failed_delivery(self, telegram_id: int) -> None:
@@ -168,13 +181,16 @@ class CaptchaService:
         )
         return int(row["points"]) if row else 0
 
-    async def _close_task(self, connection, telegram_id: int, next_at: str, now: datetime) -> None:
-        await connection.execute(
+    async def _close_task(self, connection, telegram_id: int, next_at: str, now: datetime) -> bool:
+        cursor = await connection.execute(
             """UPDATE captcha_state SET task_status = 'waiting', next_task_at = ?,
                challenge_number = NULL, task_expires_at = NULL, task_message_id = NULL,
                updated_at = ? WHERE telegram_id = ? AND task_status = 'active'""",
             (next_at, self._iso(now), telegram_id),
         )
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        return changed
 
     def _interval(self) -> timedelta:
         return timedelta(seconds=self._randint(5 * 60 * 60, 8 * 60 * 60))
