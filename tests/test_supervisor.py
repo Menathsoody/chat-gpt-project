@@ -522,3 +522,37 @@ async def test_monitor_cleans_descendants_before_handling_crashed_bot(database, 
     assert item.descendants == {}
     assert item.state == "failed"
     assert item.process is None
+
+
+
+@pytest.mark.asyncio
+async def test_monitor_does_not_restart_when_descendant_cleanup_fails(
+    database, monkeypatch
+):
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+    item = manager._items["captcha"]
+
+    class ExitedProcess:
+        pid = 8181
+        returncode = 1
+
+    item.process = ExitedProcess()
+    item.state = "running"
+    item.descendants = {9191: 456.0}
+    spawned = False
+
+    async def cleanup(_target):
+        return False
+
+    async def spawn(_target, *, is_restart):
+        nonlocal spawned
+        spawned = is_restart
+
+    monkeypatch.setattr(manager, "_terminate_descendants", cleanup)
+    monkeypatch.setattr(manager, "_spawn", spawn)
+
+    await manager.monitor_once()
+
+    assert not spawned
+    assert item.state == "failed"
+    assert item.descendants == {9191: 456.0}
