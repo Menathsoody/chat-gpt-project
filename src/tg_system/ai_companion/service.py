@@ -1,0 +1,167 @@
+"""Conversation persistence, bounded request queue, and generation workers."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from tg_system.ai_companion.client import LlamaCppClient
+from tg_system.ai_companion.context import ContextTooLargeError, fit_context
+from tg_system.core.access import AccessService
+from tg_system.core.database import Database
+
+logger = logging.getLogger(__name__)
+
+
+class QueueFullError(RuntimeError):
+    """Raised when the bounded generation queue has no free capacity."""
+
+
+@dataclass(slots=True)
+class _Request:
+    telegram_id: int
+    text: str
+    future: asyncio.Future[str]
+
+
+class CompanionService:
+    """Serialize each user's dialogue while bounding global model concurrency."""
+
+    def __init__(
+        self,
+        database: Database,
+        access: AccessService,
+        client: LlamaCppClient,
+        *,
+        system_prompt_path: Path,
+        model: str,
+        context_size: int,
+        max_output_tokens: int,
+        temperature: float,
+        top_p: float,
+        queue_maxsize: int,
+        history_scan_limit: int,
+        worker_count: int,
+    ) -> None:
+        if queue_maxsize < 1 or history_scan_limit < 1 or worker_count < 1:
+            raise ValueError("Queue, history, and worker limits must be positive")
+        self._database = database
+        self._access = access
+        self._client = client
+        self._system_prompt_path = system_prompt_path
+        self._model = model
+        self._context_size = context_size
+        self._max_output_tokens = max_output_tokens
+        self._temperature = temperature
+        self._top_p = top_p
+        self._history_scan_limit = history_scan_limit
+        self._queue: asyncio.Queue[_Request] = asyncio.Queue(maxsize=queue_maxsize)
+        self._worker_count = worker_count
+        self._workers: list[asyncio.Task[None]] = []
+        self._user_locks: dict[int, asyncio.Lock] = {}
+        self._closing = False
+
+    async def start(self) -> None:
+        if self._workers:
+            return
+        self._closing = False
+        self._workers = [
+            asyncio.create_task(self._worker(index), name=f"companion-worker-{index}")
+            for index in range(self._worker_count)
+        ]
+
+    async def close(self) -> None:
+        self._closing = True
+        for _ in self._workers:
+            await self._queue.put(_Request(0, "", asyncio.get_running_loop().create_future()))
+        if self._workers:
+            await asyncio.gather(*self._workers, return_exceptions=True)
+        self._workers.clear()
+
+    async def ask(self, telegram_id: int, text: str) -> str:
+        if self._closing or not self._workers:
+            raise RuntimeError("AI Companion is not accepting requests")
+        if not text.strip():
+            raise ValueError("Message cannot be empty")
+        if len(text) > 4000:
+            raise ValueError("Message is too long; maximum is 4000 characters")
+        if not await self._access.can_use(telegram_id, "companion"):
+            raise PermissionError("Access to AI Companion is blocked")
+
+        lock = self._user_locks.setdefault(telegram_id, asyncio.Lock())
+        async with lock:
+            future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+            try:
+                self._queue.put_nowait(_Request(telegram_id, text.strip(), future))
+            except asyncio.QueueFull as exc:
+                raise QueueFullError("AI Companion queue is full") from exc
+            return await future
+
+    async def _worker(self, worker_id: int) -> None:
+        while True:
+            request = await self._queue.get()
+            try:
+                if request.telegram_id == 0 and self._closing:
+                    return
+                try:
+                    answer = await self._generate(request.telegram_id, request.text)
+                except Exception as exc:
+                    if not request.future.done():
+                        request.future.set_exception(exc)
+                else:
+                    if not request.future.done():
+                        request.future.set_result(answer)
+            finally:
+                self._queue.task_done()
+
+    async def _generate(self, telegram_id: int, text: str) -> str:
+        prompt = await self._read_system_prompt()
+        rows = await self._database.fetch_all(
+            """SELECT role, content FROM companion_messages
+               WHERE telegram_id = ? ORDER BY id DESC LIMIT ?""",
+            (telegram_id, self._history_scan_limit),
+        )
+        history = [
+            {"role": str(row["role"]), "content": str(row["content"])}
+            for row in reversed(rows)
+        ]
+        messages = await fit_context(
+            self._client,
+            prompt,
+            history,
+            text,
+            context_size=self._context_size,
+            max_output_tokens=self._max_output_tokens,
+        )
+        answer = await self._client.complete(
+            messages,
+            model=self._model,
+            max_tokens=self._max_output_tokens,
+            temperature=self._temperature,
+            top_p=self._top_p,
+        )
+        now = datetime.now(UTC).isoformat()
+        async with self._database.transaction() as connection:
+            for role, content in (("user", text), ("assistant", answer)):
+                await connection.execute(
+                    """INSERT INTO companion_messages
+                       (telegram_id, role, content, created_at) VALUES (?, ?, ?, ?)""",
+                    (telegram_id, role, content, now),
+                )
+        return answer
+
+    async def _read_system_prompt(self) -> str:
+        try:
+            prompt = await asyncio.to_thread(
+                self._system_prompt_path.read_text, encoding="utf-8"
+            )
+        except OSError as exc:
+            logger.error("Could not read Companion system prompt: %s", exc)
+            raise RuntimeError("AI Companion system prompt is unavailable") from exc
+        if not prompt.strip():
+            raise RuntimeError("AI Companion system prompt is empty")
+        return prompt.strip()
