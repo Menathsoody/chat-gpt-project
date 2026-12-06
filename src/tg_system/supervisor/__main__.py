@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import signal
 
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
@@ -23,8 +24,22 @@ async def _run() -> None:
         restart_window=settings.supervisor_restart_window_seconds,
         restart_delay=settings.supervisor_restart_delay_seconds,
     )
+    monitor_task = asyncio.create_task(
+        manager.run_monitor(settings.supervisor_poll_interval_seconds),
+        name="process-supervisor",
+    )
+    loop = asyncio.get_running_loop()
     try:
-        await manager.run_monitor(settings.supervisor_poll_interval_seconds)
+        try:
+            loop.add_signal_handler(signal.SIGTERM, monitor_task.cancel)
+        except (NotImplementedError, RuntimeError):
+            # Windows event loops may not support add_signal_handler.
+            pass
+        try:
+            await monitor_task
+        except asyncio.CancelledError:
+            if not monitor_task.cancelled():
+                raise
     finally:
         await manager.close()
         await database.close()
