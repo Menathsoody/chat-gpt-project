@@ -1,7 +1,9 @@
 """Async SQLite access and versioned schema migrations."""
 import asyncio
 import logging
+import os
 import sqlite3
+import tempfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -226,23 +228,23 @@ class Database:
         connection = self._require_connection()
         destination = destination.resolve()
         destination.parent.mkdir(parents=True, exist_ok=True)
-        temporary = destination.with_name(destination.name + ".tmp")
-        if temporary.exists():
-            temporary.unlink()
-
-        async with self._lock:
-            target = sqlite3.connect(temporary, check_same_thread=False)
-            try:
-                await connection.backup(target)
-                target.commit()
-            except BaseException:
-                target.close()
-                temporary.unlink(missing_ok=True)
-                raise
-            else:
-                target.close()
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            dir=destination.parent,
+        )
+        os.close(descriptor)
+        temporary = Path(temporary_name)
 
         try:
+            async with self._lock:
+                target = sqlite3.connect(temporary, check_same_thread=False)
+                try:
+                    await connection.backup(target)
+                    target.commit()
+                finally:
+                    target.close()
+
             def verify() -> None:
                 check = sqlite3.connect(f"file:{temporary.as_posix()}?mode=ro", uri=True)
                 try:
