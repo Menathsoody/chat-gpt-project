@@ -134,11 +134,18 @@ class LlamaServerRuntime:
         self._process = None
         if process is None or process.returncode is not None:
             return
-        process.terminate()
+        try:
+            process.terminate()
+        except ProcessLookupError:
+            await process.wait()
+            return
         try:
             await asyncio.wait_for(process.wait(), timeout=self.shutdown_timeout)
         except TimeoutError:
             logger.warning("llama-server did not stop gracefully; terminating it")
-            process.kill()
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
             await process.wait()
         logger.info("Managed llama.cpp server stopped")
