@@ -14,6 +14,14 @@ from tg_system.core.database import Database
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 
 BOT_NAMES = ("blackjack", "companion", "anonymous", "captcha")
+MAX_TELEGRAM_ID = 9_223_372_036_854_775_807
+
+
+def _parse_telegram_id(value: str) -> int | None:
+    if not value.isdigit():
+        return None
+    telegram_id = int(value)
+    return telegram_id if 0 < telegram_id <= MAX_TELEGRAM_ID else None
 
 
 def _owner_only(owner_id: int):
@@ -134,11 +142,11 @@ def build_router(
     @router.message(Command("add"), owner_filter)
     async def add_user(message: Message, command: CommandObject) -> None:
         parts = (command.args or "").split()
-        if len(parts) != 2 or not parts[1].isdigit():
-            await message.answer("Формат: /add <anonymous|captcha|all> <telegram_id>")
+        telegram_id = _parse_telegram_id(parts[1]) if len(parts) == 2 else None
+        if telegram_id is None:
+            await message.answer("Формат: /add <anonymous|captcha|all> <положительный telegram_id>")
             return
-        target, raw_id = parts
-        telegram_id = int(raw_id)
+        target = parts[0]
         if target == "all":
             names = tuple(sorted(WHITELISTED_BOTS))
         elif target in WHITELISTED_BOTS:
@@ -155,23 +163,24 @@ def build_router(
     @router.message(Command("remove"), owner_filter)
     async def remove_user(message: Message, command: CommandObject) -> None:
         parts = (command.args or "").split()
-        if len(parts) != 2 or not parts[1].isdigit():
-            await message.answer("Формат: /remove <anonymous|captcha> <telegram_id>")
+        telegram_id = _parse_telegram_id(parts[1]) if len(parts) == 2 else None
+        if telegram_id is None:
+            await message.answer("Формат: /remove <anonymous|captcha> <положительный telegram_id>")
             return
-        target, raw_id = parts
+        target = parts[0]
         if target not in WHITELISTED_BOTS:
             await message.answer("Whitelist существует только для anonymous и captcha.")
             return
-        removed = await access.remove_from_whitelist(int(raw_id), target)
+        removed = await access.remove_from_whitelist(telegram_id, target)
         await message.answer("Пользователь удалён." if removed else "Записи не было.")
 
     @router.message(Command("check"), owner_filter)
     async def check_user(message: Message, command: CommandObject) -> None:
         raw_id = (command.args or "").strip()
-        if not raw_id.isdigit() or int(raw_id) <= 0:
-            await message.answer("Формат: /check <telegram_id>")
+        telegram_id = _parse_telegram_id(raw_id)
+        if telegram_id is None:
+            await message.answer("Формат: /check <положительный telegram_id>")
             return
-        telegram_id = int(raw_id)
         names = await access.whitelist_status(telegram_id)
         blocks = await access.block_status(telegram_id)
         await message.answer(
@@ -198,10 +207,10 @@ def build_router(
     @router.message(Command("block"), owner_filter)
     async def block_user(message: Message, command: CommandObject) -> None:
         parts = (command.args or "").split(maxsplit=2)
-        if len(parts) < 2 or not parts[0].isdigit():
-            await message.answer("Формат: /block <telegram_id> <all|bot> [причина]")
+        telegram_id = _parse_telegram_id(parts[0]) if len(parts) >= 2 else None
+        if telegram_id is None:
+            await message.answer("Формат: /block <положительный telegram_id> <all|bot> [причина]")
             return
-        telegram_id = int(parts[0])
         target = parts[1].lower()
         bot_name = None if target == "all" else target
         if bot_name is not None and bot_name not in BOT_NAMES:
@@ -214,23 +223,25 @@ def build_router(
     @router.message(Command("unblock"), owner_filter)
     async def unblock_user(message: Message, command: CommandObject) -> None:
         parts = (command.args or "").split()
-        if not parts or not parts[0].isdigit() or len(parts) > 2:
-            await message.answer("Формат: /unblock <telegram_id> [bot]")
+        telegram_id = _parse_telegram_id(parts[0]) if 1 <= len(parts) <= 2 else None
+        if telegram_id is None:
+            await message.answer("Формат: /unblock <положительный telegram_id> [bot]")
             return
         target = parts[1].lower() if len(parts) == 2 else None
         if target is not None and target not in BOT_NAMES:
             await message.answer("Неизвестный бот.")
             return
-        count = await access.clear_blocks(int(parts[0]), target)
+        count = await access.clear_blocks(telegram_id, target)
         await message.answer(f"Снято блокировок: {count}.")
 
     @router.message(Command("blocks"), owner_filter)
     async def list_blocks(message: Message, command: CommandObject) -> None:
         raw_id = (command.args or "").strip()
-        if not raw_id.isdigit() or int(raw_id) <= 0:
-            await message.answer("Формат: /blocks <telegram_id>")
+        telegram_id = _parse_telegram_id(raw_id)
+        if telegram_id is None:
+            await message.answer("Формат: /blocks <положительный telegram_id>")
             return
-        blocks = await access.block_status(int(raw_id))
+        blocks = await access.block_status(telegram_id)
         if not blocks:
             await message.answer("Активных блокировок нет.")
             return
