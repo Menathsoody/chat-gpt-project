@@ -120,3 +120,27 @@ async def test_concurrent_correct_answers_award_exactly_one_point(database) -> N
 
     assert sorted(result["status"] for result in results) == ["correct", "inactive"]
     assert await service.score(44444) == 1
+
+
+
+@pytest.mark.asyncio
+async def test_active_challenge_without_delivery_is_retried_after_restart(database) -> None:
+    clock = Clock()
+    access = AccessService(database)
+    await access.add_to_whitelist(77777, ("captcha",))
+    first_service = CaptchaService(database, randint=lambda low, high: 42, now=clock)
+    assert await first_service.register(77777)
+    clock.advance(hours=5)
+
+    original = await first_service.activate_due(77777)
+    assert original is not None
+    # Simulate a process crash after activation but before Telegram delivery/ID save.
+    restarted_service = CaptchaService(
+        database, randint=lambda low, high: 99, now=clock
+    )
+
+    assert await restarted_service.due_user_ids() == [77777]
+    recovered = await restarted_service.activate_due(77777)
+
+    assert recovered == original
+    assert await restarted_service.score(77777) == 0
