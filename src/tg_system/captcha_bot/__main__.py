@@ -19,7 +19,6 @@ from tg_system.core.parent_guard import (
 
 
 async def _run() -> None:
-    parent_guard_task = start_supervisor_parent_guard()
     settings = get_settings()
     if not settings.captcha_bot_token:
         raise RuntimeError("TG_SYSTEM_CAPTCHA_BOT_TOKEN is required")
@@ -29,6 +28,7 @@ async def _run() -> None:
     activity = ActivityTracker(database, "captcha")
     bot: Bot | None = None
     scheduler: asyncio.Task[None] | None = None
+    parent_guard_task = start_supervisor_parent_guard()
     try:
         await database.open()
         bot = Bot(token=settings.captcha_bot_token)
@@ -44,6 +44,7 @@ async def _run() -> None:
             allowed_updates=dispatcher.resolve_used_update_types(),
         )
     finally:
+        await stop_supervisor_parent_guard(parent_guard_task)
         try:
             if scheduler is not None:
                 scheduler.cancel()
@@ -60,7 +61,6 @@ async def _run() -> None:
                     if bot is not None:
                         await bot.session.close()
                 finally:
-        await stop_supervisor_parent_guard(parent_guard_task)
                     if database.is_open:
                         await database.close()
 
