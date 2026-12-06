@@ -192,7 +192,9 @@ async def test_activity_debounce_uses_monotonic_clock_not_wall_clock(
     # Wall-clock rollback cannot move the persisted activity timestamp backwards.
     assert rows[0]["last_seen_at"] == "2026-12-06T12:00:00+00:00"
     await tracker.close()
-\n\n@pytest.mark.asyncio
+
+
+@pytest.mark.asyncio
 async def test_blackjack_activity_is_supported(database):
     tracker = ActivityTracker(database, "blackjack")
     await tracker.touch(707)
