@@ -385,23 +385,16 @@ def build_router(
         if not rows:
             await message.answer("Анонимных сообщений пока нет.")
             return
-        chunks: list[str] = [
+        report = [
             "Административный журнал Anonymous (автор виден только владельцу):"
         ]
-        current = ""
         for row in rows:
-            item = (
+            report.append(
                 f"#{row['id']} | автор: {row['author_telegram_id']} | {row['created_at']}\n"
                 f"{str(row['text'])[:3000]}\n"
-                f"Ответ на внутреннее сообщение: {row['reply_to_message_id'] or 'нет'}\n\n"
+                f"Ответ на внутреннее сообщение: {row['reply_to_message_id'] or 'нет'}"
             )
-            if current and len(current) + len(item) > 3500:
-                chunks.append(current)
-                current = ""
-            current += item
-        if current:
-            chunks.append(current)
-        for chunk in chunks:
+        for chunk in split_telegram_text("\n\n".join(report), limit=3500):
             await message.answer(chunk)
 
     @router.message(Command("stats"), owner_filter)
