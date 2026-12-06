@@ -146,7 +146,7 @@ Stop the stack without deleting persistent data:
 docker compose down
 ```
 
-The named volume `tg_system_data` stores the SQLite database. The host directory `./backups` is mounted read-write into Admin Bot and read-only into Supervisor for restore operations. On Linux, create it before starting and grant UID/GID 10001 write access (for example, `mkdir -p backups && sudo chown 10001:10001 backups`). Do not use `docker compose down -v` unless you intentionally want to delete the database volume and its data.
+The named volume `tg_system_data` stores the SQLite database. The host directory `./backups` is mounted read-write into Admin Bot and read-only into Supervisor for restore operations. On Linux, create it before starting and grant UID/GID 10001 write access (for example, `mkdir -p backups && sudo chown 10001:10001 backups`). On POSIX systems, the application restricts the SQLite database, WAL/SHM files, backups, and pre-restore safety copies to owner-only permissions (`0600`). On Windows, filesystem ACLs are inherited from the containing directories, so restrict access to the account running the application. Do not use `docker compose down -v` unless you intentionally want to delete the database volume and its data.
 
 ### Verified offline database restore
 
