@@ -57,7 +57,7 @@ Run it from the project root after installing the package:
 python -m tg_system.supervisor
 ```
 
-Admin, Blackjack, Anonymous, CAPTCHA and AI Companion have independent entry points and are registered with Supervisor.
+Admin Bot has its own entry point. Blackjack, AI Companion, Anonymous and CAPTCHA have independent entry points registered with Supervisor.
 
 Supervisor settings use the `TG_SYSTEM_SUPERVISOR_*` environment prefix. It holds an OS-level exclusive lock beside the configured SQLite file, preventing a second Supervisor from managing the same child set. The lock is released automatically if the process exits or crashes. The default child stop timeout is 20 seconds; Docker allows 90 seconds for the complete Supervisor shutdown. See `.env.example` for the available defaults. Supervisor-launched bots also monitor the exact parent process identity (PID plus creation time). If Supervisor crashes unexpectedly, managed bots cancel their main lifecycle and run normal resource cleanup instead of remaining as orphaned pollers. While a bot is alive, Supervisor records descendant process identities; if the bot exits unexpectedly, it attempts to terminate surviving descendants only when their PID and creation time still match, helping prevent a managed llama-server from being left behind after a Companion crash. If cleanup cannot be verified, Supervisor marks the bot failed instead of launching a second model server. Direct/manual bot launches are not tied to a Supervisor and do not receive this extra descendant cleanup after an abrupt kill. Each user-facing bot also holds its own OS-level lock beside the canonical SQLite path. Manual and Supervisor-managed launches therefore cannot poll Telegram simultaneously for the same bot/database; a managed child waits asynchronously for an existing manual instance to exit, while a second manual launch exits with a warning. Different bots use separate locks and can run concurrently.
 
@@ -75,13 +75,13 @@ Required environment variables:
 - `TG_SYSTEM_OWNER_TELEGRAM_ID`
 
 Available commands include process control for Blackjack/Companion/Anonymous/CAPTCHA, whitelist management for Anonymous/CAPTCHA,
-global and per-bot blocks, CAPTCHA scores, per-user and per-bot activity statistics, host metrics, llama.cpp status, and
+global and per-bot blocks, CAPTCHA scores, per-user and per-bot activity statistics, host metrics, llama.cpp status (via `/model`), and
 verified SQLite backup creation and offline restore.
 
 The Admin Bot must be started separately from the Supervisor:
 
 ```bash
-python -m tg_system.supervisor
+python -m tg_system.admin_bot
 ```
 
 Process start/stop/restart commands are queued in SQLite and handled by Supervisor.
