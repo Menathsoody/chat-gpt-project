@@ -319,6 +319,8 @@ async def test_cancelled_stop_kills_child_and_clears_manager_state(database):
             self.returncode = -9
 
         async def wait(self):
+            if self.returncode is not None:
+                return self.returncode
             entered_wait.set()
             await never_finish.wait()
             return self.returncode
