@@ -12,6 +12,7 @@ def test_default_registry_contains_only_four_user_bots() -> None:
     registry = default_registry()
 
     assert set(registry) == {"blackjack", "companion", "anonymous", "captcha"}
+    assert registry["companion"].module == "tg_system.ai_companion"
     assert all(definition.module.startswith("tg_system.") for definition in registry.values())
 
 
