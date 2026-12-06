@@ -2,8 +2,11 @@
 
 import asyncio
 import os
+import subprocess
+import sys
 from pathlib import Path
 
+import psutil
 import pytest
 
 from tg_system.supervisor.lock import (
@@ -556,3 +559,21 @@ async def test_monitor_does_not_restart_when_descendant_cleanup_fails(
     assert not spawned
     assert item.state == "failed"
     assert item.descendants == {9191: 456.0}
+
+
+
+def test_tracked_descendant_cleanup_terminates_real_child_process() -> None:
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        created_at = psutil.Process(child.pid).create_time()
+        assert _terminate_tracked_descendants({child.pid: created_at})
+        assert child.wait(timeout=5) is not None
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=5)
