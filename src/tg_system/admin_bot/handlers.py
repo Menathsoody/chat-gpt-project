@@ -14,6 +14,7 @@ from tg_system.admin_bot.monitor import SystemMonitor
 from tg_system.core.access import WHITELISTED_BOTS, AccessService
 from tg_system.core.bot_lock import BotInstanceLock
 from tg_system.core.database import Database
+from tg_system.core.telegram_text import split_telegram_text
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 
 BOT_NAMES = ("companion", "anonymous", "captcha")
