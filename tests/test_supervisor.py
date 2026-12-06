@@ -34,6 +34,34 @@ def test_registry_rejects_invalid_timing(database) -> None:
         )
 
 
+def test_child_environment_exposes_only_selected_bot_settings(database, monkeypatch):
+    values = {
+        "TG_SYSTEM_DATABASE_PATH": "/data/db.sqlite3",
+        "TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS": "5000",
+        "TG_SYSTEM_LOG_LEVEL": "INFO",
+        "TG_SYSTEM_COMPANION_BOT_TOKEN": "companion-secret",
+        "TG_SYSTEM_COMPANION_API_KEY": "model-secret",
+        "TG_SYSTEM_ANONYMOUS_BOT_TOKEN": "anonymous-secret",
+        "TG_SYSTEM_CAPTCHA_BOT_TOKEN": "captcha-secret",
+        "TG_SYSTEM_ADMIN_BOT_TOKEN": "admin-secret",
+        "TG_SYSTEM_OWNER_TELEGRAM_ID": "12345",
+        "TG_SYSTEM_SUPERVISOR_STOP_TIMEOUT_SECONDS": "10",
+    }
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+
+    environment = ProcessManager._child_environment(default_registry()["companion"])
+
+    assert environment["TG_SYSTEM_DATABASE_PATH"] == "/data/db.sqlite3"
+    assert environment["TG_SYSTEM_COMPANION_BOT_TOKEN"] == "companion-secret"
+    assert environment["TG_SYSTEM_COMPANION_API_KEY"] == "model-secret"
+    assert "TG_SYSTEM_ANONYMOUS_BOT_TOKEN" not in environment
+    assert "TG_SYSTEM_CAPTCHA_BOT_TOKEN" not in environment
+    assert "TG_SYSTEM_ADMIN_BOT_TOKEN" not in environment
+    assert "TG_SYSTEM_OWNER_TELEGRAM_ID" not in environment
+    assert "TG_SYSTEM_SUPERVISOR_STOP_TIMEOUT_SECONDS" not in environment
+
+
 @pytest.mark.asyncio
 async def test_unknown_process_is_rejected(database) -> None:
     manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
