@@ -48,3 +48,15 @@ async def test_backup_rejects_active_database_path_without_damaging_connection(d
 
     row = await database.fetch_one("SELECT 1 AS value")
     assert row["value"] == 1
+
+
+@pytest.mark.asyncio
+async def test_backup_verification_supports_uri_special_characters_in_path(
+    database, tmp_path
+) -> None:
+    destination = tmp_path / "folder #1" / "backup?copy.sqlite3"
+    backup = await database.backup_to(destination)
+
+    assert backup == destination.resolve()
+    with sqlite3.connect(backup) as connection:
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
