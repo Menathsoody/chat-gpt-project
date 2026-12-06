@@ -1,11 +1,14 @@
 """Tests for Anonymous Bot delivery mapping recovery."""
 
+import asyncio
+
 import pytest
 
 from aiogram.exceptions import TelegramRetryAfter
 from aiogram.methods import SendMessage
 
 from tg_system.anonymous_bot.handlers import (
+    _SendPacer,
     _record_delivery_with_retry,
     _send_message_with_rate_limit_retry,
 )
@@ -90,7 +93,7 @@ async def test_anonymous_send_retries_explicit_telegram_rate_limit(monkeypatch) 
     bot = RetryBot()
 
     sent = await _send_message_with_rate_limit_retry(
-        bot, 456, "hello", reply_to_message_id=None
+        bot, 456, "hello", reply_to_message_id=None, pacer=_SendPacer(0)
     )
 
     assert bot.calls == 2
@@ -108,7 +111,9 @@ async def test_anonymous_send_does_not_retry_ambiguous_failures() -> None:
 
     bot = FailingBot()
     with pytest.raises(RuntimeError, match="ambiguous"):
-        await _send_message_with_rate_limit_retry(bot, 456, "hello", None)
+        await _send_message_with_rate_limit_retry(
+            bot, 456, "hello", None, _SendPacer(0)
+        )
 
     assert bot.calls == 1
 
@@ -143,3 +148,21 @@ async def test_reply_mapping_finishes_before_handler_cancellation() -> None:
         await asyncio.wait_for(task, timeout=1)
 
     assert service.calls == [(12, 22, 32)]
+
+
+
+@pytest.mark.asyncio
+async def test_anonymous_send_pacer_spaces_concurrent_requests() -> None:
+    pacer = _SendPacer(interval_seconds=0.02)
+    loop = asyncio.get_running_loop()
+    started: list[float] = []
+
+    async def acquire() -> None:
+        await pacer.wait_turn()
+        started.append(loop.time())
+
+    await asyncio.gather(acquire(), acquire(), acquire())
+
+    assert len(started) == 3
+    assert started[1] - started[0] >= 0.018
+    assert started[2] - started[1] >= 0.018
