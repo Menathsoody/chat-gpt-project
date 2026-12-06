@@ -450,6 +450,8 @@ class ProcessManager:
                 or key.startswith(bot_prefix)
             )
         }
+        if definition.name == "blackjack" and "TG_SYSTEM_OWNER_TELEGRAM_ID" in os.environ:
+            environment["TG_SYSTEM_OWNER_TELEGRAM_ID"] = os.environ["TG_SYSTEM_OWNER_TELEGRAM_ID"]
         environment["TG_SYSTEM_DISABLE_DOTENV"] = "1"
         # Include process creation time so children can detect PID reuse safely.
         parent = psutil.Process()
