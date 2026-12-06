@@ -341,7 +341,11 @@ class Database:
             cursor = await connection.execute(query, parameters)
             try:
                 row_count = cursor.rowcount
-                await connection.commit()
+                try:
+                    await connection.commit()
+                except BaseException:
+                    await connection.rollback()
+                    raise
                 return row_count
             finally:
                 await cursor.close()
@@ -386,7 +390,11 @@ class Database:
                 await connection.rollback()
                 raise
             else:
-                await connection.commit()
+                try:
+                    await connection.commit()
+                except BaseException:
+                    await connection.rollback()
+                    raise
 
     def _require_connection(self) -> aiosqlite.Connection:
         if self._connection is None:
