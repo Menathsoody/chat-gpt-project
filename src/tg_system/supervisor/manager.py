@@ -290,12 +290,19 @@ class ProcessManager:
         pid: int | None,
         details: str | None,
     ) -> None:
-        await self._database.execute(
-            """INSERT INTO process_events
-               (process_name, event_type, pid, occurred_at, details)
-               VALUES (?, ?, ?, ?, ?)""",
-            (name, event_type, pid, self._now(), details),
-        )
+        try:
+            await self._database.execute(
+                """INSERT INTO process_events
+                   (process_name, event_type, pid, occurred_at, details)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (name, event_type, pid, self._now(), details),
+            )
+        except Exception:
+            # Event history is diagnostic; a database logging failure must not
+            # undo a process action or terminate the monitoring loop.
+            logger.exception(
+                "Could not persist process event %s for %s", event_type, name
+            )
 
     def _get_item(self, name: str) -> _ManagedProcess:
         try:
