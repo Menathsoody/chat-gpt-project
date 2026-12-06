@@ -206,10 +206,10 @@ class CaptchaService:
             async with self._database.transaction() as connection:
                 next_at = self._iso(self._now() + self._interval())
                 closed = await self._close_task(connection, telegram_id, next_at, self._now())
-            if closed:
+            if closed and row["task_message_id"] is not None:
                 expired.append({
                     "telegram_id": telegram_id,
-                    "message_id": int(row["task_message_id"]) if row["task_message_id"] else None,
+                    "message_id": int(row["task_message_id"]),
                 })
         return expired
 
