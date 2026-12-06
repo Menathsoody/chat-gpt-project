@@ -226,6 +226,8 @@ class Database:
     async def backup_to(self, destination: Path) -> Path:
         """Create and verify a consistent SQLite online backup."""
         destination = destination.resolve()
+        if destination == self._path.expanduser().resolve():
+            raise ValueError("Backup destination must not be the active database file")
         destination.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary_name = tempfile.mkstemp(
             prefix=f".{destination.name}.",
