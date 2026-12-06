@@ -1,11 +1,13 @@
 """Debounced user activity session tracking shared by bot processes."""
 
 import asyncio
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 
 from tg_system.core.database import Database
 
 SUPPORTED_BOTS = frozenset({"companion", "anonymous", "captcha"})
+_MAX_ACTIVITY_CACHE_ENTRIES = 4096
 
 
 class ActivityTracker:
@@ -25,7 +27,7 @@ class ActivityTracker:
         self._database = database
         self._bot_name = bot_name
         self._heartbeat = timedelta(seconds=heartbeat_seconds)
-        self._last_persisted: dict[int, datetime] = {}
+        self._last_persisted: OrderedDict[int, datetime] = OrderedDict()
         self._lock = asyncio.Lock()
 
     async def touch(self, telegram_id: int) -> None:
@@ -36,6 +38,7 @@ class ActivityTracker:
         async with self._lock:
             previous = self._last_persisted.get(telegram_id)
             if previous is not None and now - previous < self._heartbeat:
+                self._last_persisted.move_to_end(telegram_id)
                 return
 
             stamp = now.isoformat()
@@ -67,18 +70,18 @@ class ActivityTracker:
                         (stamp, int(row["id"])),
                     )
             self._last_persisted[telegram_id] = now
+            self._last_persisted.move_to_end(telegram_id)
+            while len(self._last_persisted) > _MAX_ACTIVITY_CACHE_ENTRIES:
+                self._last_persisted.popitem(last=False)
 
     async def close(self) -> None:
-        """Close sessions touched by this process; crash sessions remain measurable."""
+        """Close all sessions for this bot; its process is protected by a singleton lock."""
         async with self._lock:
-            if self._last_persisted:
-                ids = tuple(self._last_persisted)
-                placeholders = ",".join("?" for _ in ids)
+            if self._database.is_open:
                 await self._database.execute(
-                    f"""UPDATE bot_activity
-                        SET ended_at = COALESCE(last_seen_at, started_at)
-                        WHERE bot_name = ? AND ended_at IS NULL
-                          AND telegram_id IN ({placeholders})""",
-                    (self._bot_name, *ids),
+                    """UPDATE bot_activity
+                       SET ended_at = COALESCE(last_seen_at, started_at)
+                       WHERE bot_name = ? AND ended_at IS NULL""",
+                    (self._bot_name,),
                 )
             self._last_persisted.clear()
