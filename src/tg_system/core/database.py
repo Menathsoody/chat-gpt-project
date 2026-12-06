@@ -81,6 +81,13 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         """CREATE INDEX idx_supervisor_commands_pending
             ON supervisor_commands (status, requested_at)""",
     )),
+    (3, (
+        """CREATE TABLE captcha_scores (
+            telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
+            points INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0),
+            updated_at TEXT NOT NULL
+        )""",
+    )),
 )
 
 
