@@ -4,6 +4,7 @@ import pytest
 
 from tg_system.admin_bot.handlers import (
     _parse_anonymous_log_limit,
+    _parse_scores_page,
     _parse_telegram_id,
     process_status_lines,
 )
@@ -113,3 +114,16 @@ def test_admin_numeric_parsers_accept_ascii_digits_and_reject_unicode_digits():
     assert _parse_anonymous_log_limit("101") is None
     assert _parse_anonymous_log_limit("²") is None
 
+
+
+def test_scores_page_parser_accepts_only_positive_ascii_page_numbers():
+    assert _parse_scores_page(None) == 1
+    assert _parse_scores_page("") == 1
+    assert _parse_scores_page("1") == 1
+    assert _parse_scores_page("25") == 25
+    assert _parse_scores_page("0") is None
+    assert _parse_scores_page("-1") is None
+    assert _parse_scores_page("1.5") is None
+    assert _parse_scores_page("²") is None
+    assert _parse_scores_page("１２") is None
+    assert _parse_scores_page("9223372036854775808") is None
