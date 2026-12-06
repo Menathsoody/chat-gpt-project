@@ -44,15 +44,33 @@ def test_build_command_passes_model_and_hardware_options_as_arguments(tmp_path):
     assert "test-key" not in command
 
 
-def test_managed_server_api_key_is_passed_through_environment(monkeypatch):
-    monkeypatch.setenv("PATH", "test-path")
-    monkeypatch.setenv("LLAMA_API_KEY", "inherited-stale-key")
+def test_managed_server_receives_only_required_environment(monkeypatch):
+    values = {
+        "PATH": "test-path",
+        "LLAMA_API_KEY": "inherited-stale-key",
+        "TG_SYSTEM_COMPANION_BOT_TOKEN": "telegram-secret",
+        "TG_SYSTEM_ADMIN_BOT_TOKEN": "admin-secret",
+        "OPENAI_API_KEY": "unrelated-secret",
+        "AWS_SECRET_ACCESS_KEY": "cloud-secret",
+        "CUDA_VISIBLE_DEVICES": "0",
+        "LD_LIBRARY_PATH": "/opt/cuda/lib",
+        "HTTP_PROXY": "http://proxy.example:8080",
+    }
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
     runtime = make_runtime(None, "llama-server")
 
     environment = runtime._build_environment()
 
     assert environment["LLAMA_API_KEY"] == "test-key"
     assert environment["PATH"] == "test-path"
+    assert environment["CUDA_VISIBLE_DEVICES"] == "0"
+    assert environment["LD_LIBRARY_PATH"] == "/opt/cuda/lib"
+    assert environment["HTTP_PROXY"] == "http://proxy.example:8080"
+    assert "TG_SYSTEM_COMPANION_BOT_TOKEN" not in environment
+    assert "TG_SYSTEM_ADMIN_BOT_TOKEN" not in environment
+    assert "OPENAI_API_KEY" not in environment
+    assert "AWS_SECRET_ACCESS_KEY" not in environment
     assert "inherited-stale-key" not in str(environment)
     assert os.environ["LLAMA_API_KEY"] == "inherited-stale-key"
 
