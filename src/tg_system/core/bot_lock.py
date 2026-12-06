@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
 from pathlib import Path
 from typing import BinaryIO
@@ -44,6 +45,11 @@ class BotInstanceLock:
                 handle.write(b"0")
                 handle.flush()
             handle.seek(0)
+        except OSError:
+            handle.close()
+            raise
+
+        try:
             if os.name == "nt":
                 import msvcrt
 
@@ -52,9 +58,16 @@ class BotInstanceLock:
                 import fcntl
 
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        except OSError as exc:
             handle.close()
-            return False
+            contention_errnos = {errno.EACCES, errno.EAGAIN, errno.EDEADLK}
+            contention_winerrors = {33, 36}
+            if (
+                exc.errno in contention_errnos
+                or getattr(exc, "winerror", None) in contention_winerrors
+            ):
+                return False
+            raise
         self._file = handle
         return True
 
