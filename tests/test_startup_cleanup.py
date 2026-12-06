@@ -1,5 +1,6 @@
 """Startup failure cleanup tests for independently launched bots."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -51,6 +52,7 @@ def _raise_invalid_token(**_kwargs):
 @pytest.mark.asyncio
 async def test_admin_closes_database_if_bot_construction_fails(monkeypatch):
     database = _FakeDatabase()
+    lock = _FakeBotLock()
     monkeypatch.setattr(
         admin_main,
         "get_settings",
@@ -58,18 +60,20 @@ async def test_admin_closes_database_if_bot_construction_fails(monkeypatch):
             admin_bot_token="invalid",
             owner_telegram_id=1,
             log_level="INFO",
-            database_path="unused.sqlite3",
+            database_path=Path("unused.sqlite3"),
             sqlite_busy_timeout_ms=5000,
         ),
     )
     monkeypatch.setattr(admin_main, "configure_logging", lambda _level: None)
     monkeypatch.setattr(admin_main, "Database", lambda *_args, **_kwargs: database)
+    monkeypatch.setattr(admin_main, "BotInstanceLock", lambda *_args, **_kwargs: lock)
     monkeypatch.setattr(admin_main, "Bot", _raise_invalid_token)
 
     with pytest.raises(ValueError, match="invalid test token"):
         await admin_main._run()
 
     assert database.closed
+    assert lock.released
 
 
 @pytest.mark.asyncio
