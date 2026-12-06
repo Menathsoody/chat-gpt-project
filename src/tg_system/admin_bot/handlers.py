@@ -1,5 +1,6 @@
 """Telegram handlers for the owner-only administration bot."""
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,6 +12,7 @@ from aiogram.types import Message
 
 from tg_system.admin_bot.monitor import SystemMonitor
 from tg_system.core.access import WHITELISTED_BOTS, AccessService
+from tg_system.core.bot_lock import BotInstanceLock
 from tg_system.core.database import Database
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 
@@ -35,15 +37,21 @@ def _owner_only(owner_id: int):
     return check
 
 
+def _bot_instance_is_active(database_path: Path, bot_name: str) -> bool:
+    """Check the OS lock rather than trusting a possibly stale event-log entry."""
+    lock = BotInstanceLock(database_path, bot_name)
+    if not lock.try_acquire():
+        return True
+    lock.release()
+    return False
+
+
 async def process_status_lines(database: Database) -> list[str]:
-    """Build process status using bounded latest-event lookups, not full history."""
-    lines = ["Состояние процессов (по журналу Supervisor):"]
+    """Report live lock state and use the event log only as historical context."""
+    lines = ["Состояние процессов (по блокировкам и журналу Supervisor):"]
     query = """SELECT
         (SELECT event_type FROM process_events
          WHERE process_name = ? ORDER BY id DESC LIMIT 1) AS latest_event,
-        (SELECT pid FROM process_events
-         WHERE process_name = ? AND event_type IN ('started', 'restarted')
-         ORDER BY id DESC LIMIT 1) AS started_pid,
         (SELECT occurred_at FROM process_events
          WHERE process_name = ? AND event_type IN ('started', 'restarted')
          ORDER BY id DESC LIMIT 1) AS started_at,
@@ -51,25 +59,34 @@ async def process_status_lines(database: Database) -> list[str]:
          WHERE process_name = ? AND event_type = 'crashed'
          ORDER BY id DESC LIMIT 1) AS crashed_at"""
     for name in BOT_NAMES:
-        row = await database.fetch_one(query, (name, name, name, name))
-        if row is None or row["latest_event"] is None:
-            lines.append(f"• {name}: ещё не запускался")
-            continue
+        row = await database.fetch_one(query, (name, name, name))
+        try:
+            active = await asyncio.to_thread(
+                _bot_instance_is_active, database.path, name
+            )
+        except OSError:
+            active = None
 
-        latest_event = str(row["latest_event"])
-        if latest_event in {"started", "restarted"}:
-            state = "работает (по последнему событию)"
-        elif latest_event == "stopped":
-            state = "остановлен"
+        if active is True:
+            state = "работает (блокировка активна)"
+        elif active is None:
+            state = "не удалось проверить; состояние неизвестно"
+        elif row is None or row["latest_event"] is None:
+            state = "ещё не запускался"
         else:
-            state = "последнее событие — авария; восстановление проверяет Supervisor"
-        current_pid = (
-            row["started_pid"] if latest_event in {"started", "restarted"} else None
-        )
+            latest_event = str(row["latest_event"])
+            if latest_event == "stopped":
+                state = "остановлен"
+            elif latest_event in {"started", "restarted"}:
+                state = "не работает (блокировка свободна; событие запуска устарело)"
+            else:
+                state = "последнее событие — авария; восстановление проверяет Supervisor"
+
         lines.append(
-            f"• {name}: {state}; PID: {current_pid or '—'}; "
-            f"запуск: {row['started_at'] or '—'}; "
-            f"последняя авария: {row['crashed_at'] or 'не было'}"
+            f"• {name}: {state}; PID: —; "
+            f"запуск: {row['started_at'] if row is not None else '—' or '—'}; "
+            f"последняя авария: "
+            f"{row['crashed_at'] if row is not None else '—' or 'не было'}"
         )
     return lines
 
