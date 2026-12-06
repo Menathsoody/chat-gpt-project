@@ -4,14 +4,16 @@ import json
 from datetime import UTC, datetime
 
 from tg_system.blackjack.game import new_game
+from tg_system.core.access import AccessService
 from tg_system.core.database import Database
 
 
 class BlackjackService:
     """Manage owner-issued invitations and one persistent solo game per player."""
 
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, access: AccessService) -> None:
         self._database = database
+        self._access = access
 
     async def invite(self, telegram_id: int, owner_id: int) -> None:
         if isinstance(telegram_id, bool) or not 0 < telegram_id <= 9_223_372_036_854_775_807:
@@ -48,7 +50,7 @@ class BlackjackService:
             "SELECT 1 FROM blackjack_invites WHERE telegram_id = ? AND accepted_at IS NOT NULL",
             (telegram_id,),
         )
-        return row is not None
+        return row is not None and await self._access.can_use(telegram_id, "blackjack")
 
     async def start_game(self, telegram_id: int) -> dict:
         if not await self.has_access(telegram_id):
