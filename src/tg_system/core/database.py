@@ -89,9 +89,28 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
             updated_at TEXT NOT NULL
         )""",
     )),
+    (4, (
+        """CREATE TABLE captcha_state (
+            telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
+            next_task_at TEXT NOT NULL,
+            task_status TEXT NOT NULL DEFAULT 'waiting'
+                CHECK (task_status IN ('waiting', 'active')),
+            challenge_number INTEGER,
+            task_expires_at TEXT,
+            updated_at TEXT NOT NULL,
+            CHECK (
+                (task_status = 'waiting' AND challenge_number IS NULL AND task_expires_at IS NULL)
+                OR
+                (task_status = 'active' AND challenge_number BETWEEN 0 AND 99
+                    AND task_expires_at IS NOT NULL)
+            )
+        )""",
+        """CREATE INDEX idx_captcha_state_due
+            ON captcha_state (task_status, next_task_at)""",
+    )),
 )
 
-
+ 
 class Database:
     """One SQLite connection per process, coordinated with other processes by SQLite.
 
