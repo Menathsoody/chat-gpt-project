@@ -20,20 +20,28 @@ async def _run() -> None:
 
     configure_logging(settings.log_level)
     database = Database(settings.database_path, settings.sqlite_busy_timeout_ms)
-    await database.open()
-    bot = Bot(token=settings.anonymous_bot_token)
     activity = ActivityTracker(database, "anonymous")
-    dispatcher = Dispatcher()
-    dispatcher.include_router(build_router(database, AnonymousService(database), activity))
+    bot: Bot | None = None
     try:
+        await database.open()
+        bot = Bot(token=settings.anonymous_bot_token)
+        dispatcher = Dispatcher()
+        dispatcher.include_router(build_router(database, AnonymousService(database), activity))
         await dispatcher.start_polling(
             bot,
             allowed_updates=dispatcher.resolve_used_update_types(),
         )
     finally:
-        await activity.close()
-        await bot.session.close()
-        await database.close()
+        try:
+            if database.is_open:
+                await activity.close()
+        finally:
+            try:
+                if bot is not None:
+                    await bot.session.close()
+            finally:
+                if database.is_open:
+                    await database.close()
 
 
 def main() -> None:
