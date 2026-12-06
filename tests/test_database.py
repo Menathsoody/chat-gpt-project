@@ -1,4 +1,7 @@
 """Tests for database initialization and transaction behavior."""
+
+import asyncio
+
 import pytest
 
 
@@ -62,7 +65,7 @@ async def test_database_operation_waiting_for_close_does_not_use_closed_connecti
     fetch_task = __import__("asyncio").create_task(
         database.fetch_one("SELECT 1 AS value")
     )
-    await __import__("asyncio").sleep(0)
+    await asyncio.sleep(0)
     database._lock.release()
 
     await close_task
