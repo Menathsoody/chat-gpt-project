@@ -99,16 +99,52 @@ async def _record_delivery_with_retry(
     return False
 
 
-async def _record_delivery_cancellation_safe(
+async def _deliver_to_recipient(
+    bot: Bot,
     service: AnonymousService,
     message_id: int,
     recipient_id: int,
-    telegram_message_id: int,
-) -> bool:
-    """Finish reply mapping persistence before a cancelled handler exits."""
+    text: str,
+    reply_to_message_id: int | None,
+    pacer: _SendPacer,
+) -> tuple[bool, bool]:
+    """Send one copy and persist its reply mapping before reporting completion."""
+    try:
+        sent = await _send_message_with_rate_limit_retry(
+            bot, recipient_id, text, reply_to_message_id, pacer
+        )
+    except Exception:
+        logger.exception(
+            "Anonymous Telegram delivery failed: internal_message_id=%s recipient_id=%s",
+            message_id,
+            recipient_id,
+        )
+        return False, False
+    saved = await _record_delivery_with_retry(
+        service, message_id, recipient_id, sent.message_id
+    )
+    return True, not saved
+
+
+async def _deliver_to_recipient_cancellation_safe(
+    bot: Bot,
+    service: AnonymousService,
+    message_id: int,
+    recipient_id: int,
+    text: str,
+    reply_to_message_id: int | None,
+    pacer: _SendPacer,
+) -> tuple[bool, bool]:
+    """Finish an in-flight send and its reply mapping before handler shutdown."""
     task = asyncio.create_task(
-        _record_delivery_with_retry(
-            service, message_id, recipient_id, telegram_message_id
+        _deliver_to_recipient(
+            bot,
+            service,
+            message_id,
+            recipient_id,
+            text,
+            reply_to_message_id,
+            pacer,
         )
     )
     try:
@@ -118,8 +154,7 @@ async def _record_delivery_cancellation_safe(
             await asyncio.shield(task)
         except Exception:
             logger.exception(
-                "Could not finish anonymous reply mapping persistence during shutdown "
-                "for recipient %s",
+                "Could not finish anonymous delivery during shutdown for recipient %s",
                 recipient_id,
             )
         raise
@@ -210,28 +245,22 @@ def build_router(
         mapping_failed = 0
         for recipient in result["recipients"]:
             recipient_id = int(recipient["telegram_id"])
-            try:
-                sent = await _send_message_with_rate_limit_retry(
+            was_delivered, mapping_not_saved = (
+                await _deliver_to_recipient_cancellation_safe(
                     bot,
+                    service,
+                    message_id,
                     recipient_id,
                     str(result["text"]),
                     recipient["reply_to_message_id"],
                     send_pacer,
                 )
-            except Exception:
+            )
+            if not was_delivered:
                 failed += 1
-                logger.exception(
-                    "Anonymous Telegram delivery failed: internal_message_id=%s "
-                    "recipient_id=%s",
-                    message_id,
-                    recipient_id,
-                )
                 continue
-
             delivered += 1
-            if not await _record_delivery_cancellation_safe(
-                service, message_id, recipient_id, sent.message_id
-            ):
+            if mapping_not_saved:
                 mapping_failed += 1
 
         if failed or mapping_failed:
