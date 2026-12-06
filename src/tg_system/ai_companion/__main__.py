@@ -1,0 +1,68 @@
+"""Run the AI Companion Telegram bot as an independent process."""
+
+import asyncio
+import logging
+
+from aiogram import Bot, Dispatcher
+
+from tg_system.ai_companion.client import LlamaCppClient
+from tg_system.ai_companion.handlers import build_router
+from tg_system.ai_companion.service import CompanionService
+from tg_system.core.access import AccessService
+from tg_system.core.config import get_settings
+from tg_system.core.database import Database
+from tg_system.core.logging import configure_logging
+
+
+async def _run() -> None:
+    settings = get_settings()
+    if not settings.companion_bot_token:
+        raise RuntimeError("TG_SYSTEM_COMPANION_BOT_TOKEN is required")
+
+    configure_logging(settings.log_level)
+    database = Database(settings.database_path, settings.sqlite_busy_timeout_ms)
+    await database.open()
+    bot = Bot(token=settings.companion_bot_token)
+    client = LlamaCppClient(
+        settings.companion_api_base_url,
+        timeout=settings.companion_request_timeout_seconds,
+        api_key=settings.companion_api_key,
+    )
+    service = CompanionService(
+        database,
+        AccessService(database),
+        client,
+        system_prompt_path=settings.companion_system_prompt_path,
+        model=settings.companion_model,
+        context_size=settings.companion_context_size,
+        max_output_tokens=settings.companion_max_tokens,
+        temperature=settings.companion_temperature,
+        top_p=settings.companion_top_p,
+        queue_maxsize=settings.companion_queue_maxsize,
+        history_scan_limit=settings.companion_history_scan_limit,
+        worker_count=settings.companion_max_concurrent_requests,
+    )
+    dispatcher = Dispatcher()
+    dispatcher.include_router(build_router(service))
+    await service.start()
+    try:
+        await dispatcher.start_polling(
+            bot,
+            allowed_updates=dispatcher.resolve_used_update_types(),
+        )
+    finally:
+        await service.close()
+        await client.close()
+        await bot.session.close()
+        await database.close()
+
+
+def main() -> None:
+    try:
+        asyncio.run(_run())
+    except KeyboardInterrupt:
+        logging.getLogger(__name__).info("AI Companion stopped")
+
+
+if __name__ == "__main__":
+    main()
