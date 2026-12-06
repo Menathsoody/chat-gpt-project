@@ -1,6 +1,6 @@
 # tg система
 
-Модульная экосистема независимых Telegram-приложений: Admin Bot, AI Companion, Anonymous Bot и CAPTCHA Challenge. Каждый бот запускается отдельным процессом; общая инфраструктура использует SQLite и Supervisor.
+Модульная экосистема независимых Telegram-приложений: Admin Bot, Blackjack, AI Companion, Anonymous Bot и CAPTCHA Challenge. Каждый бот запускается отдельным процессом; общая инфраструктура использует SQLite и Supervisor.
 
 Стек: Python 3.11+, aiogram 3, asyncio, SQLite. Локальная языковая модель будет работать отдельным процессом через llama.cpp server.
 
@@ -49,7 +49,7 @@ Linux/macOS:
 
 ## Process Supervisor
 
-The supervisor is a separate process responsible for the lifecycle of the three supported user-facing bots (AI Companion, Anonymous and CAPTCHA). It accepts only validated `start`, `stop`, and `restart` commands from the SQLite-backed command queue.
+The supervisor is a separate process responsible for the lifecycle of the four supported user-facing bots (Blackjack, AI Companion, Anonymous and CAPTCHA). It accepts only validated `start`, `stop`, and `restart` commands from the SQLite-backed command queue.
 
 Run it from the project root after installing the package:
 
@@ -57,7 +57,7 @@ Run it from the project root after installing the package:
 python -m tg_system.supervisor
 ```
 
-Admin, Anonymous and CAPTCHA bot entry points are present. AI Companion has an independent entry point and is registered with Supervisor.
+Admin, Blackjack, Anonymous, CAPTCHA and AI Companion have independent entry points and are registered with Supervisor.
 
 Supervisor settings use the `TG_SYSTEM_SUPERVISOR_*` environment prefix. It holds an OS-level exclusive lock beside the configured SQLite file, preventing a second Supervisor from managing the same child set. The lock is released automatically if the process exits or crashes. The default child stop timeout is 20 seconds; Docker allows 90 seconds for the complete Supervisor shutdown. See `.env.example` for the available defaults. Supervisor-launched bots also monitor the exact parent process identity (PID plus creation time). If Supervisor crashes unexpectedly, managed bots cancel their main lifecycle and run normal resource cleanup instead of remaining as orphaned pollers. While a bot is alive, Supervisor records descendant process identities; if the bot exits unexpectedly, it attempts to terminate surviving descendants only when their PID and creation time still match, helping prevent a managed llama-server from being left behind after a Companion crash. If cleanup cannot be verified, Supervisor marks the bot failed instead of launching a second model server. Direct/manual bot launches are not tied to a Supervisor and do not receive this extra descendant cleanup after an abrupt kill. Each user-facing bot also holds its own OS-level lock beside the canonical SQLite path. Manual and Supervisor-managed launches therefore cannot poll Telegram simultaneously for the same bot/database; a managed child waits asynchronously for an existing manual instance to exit, while a second manual launch exits with a warning. Different bots use separate locks and can run concurrently.
 
@@ -88,6 +88,20 @@ Process start/stop/restart commands are queued in SQLite and handled by Supervis
 
 The queue provides **at-least-once execution**, not exactly-once execution. Supervisor returns any command left in `processing` to `pending` at the start of each monitor cycle, recovering both after a Supervisor restart and after a temporary database failure while saving a result. If a process action succeeds but its result is not committed, that action may run again; `start` and `stop` converge safely, while a queued `restart` can cause an additional restart. Per-bot OS locks prevent two instances from polling Telegram simultaneously, but they do not make process actions exactly-once. A command marked `done` means Supervisor completed the requested lifecycle operation; it does not guarantee that the Telegram bot will remain healthy afterward.
 
+
+## Blackjack Bot
+
+Blackjack is an independent single-player game against three AI opponents:
+
+```bash
+python -m tg_system.blackjack
+```
+
+Only the owner can issue invitations from the Blackjack bot with `/invite <telegram_id>`. The invited user must open the bot and run `/start`; no whitelist is used. Each invited player has one persisted solo game and can continue it with `/play` after a restart.
+
+The implemented confirmed mechanics are nine starting health points, three AI opponents, turn-based card drawing, leader-difference damage, bust damage above 21, and damage multipliers of ×1 for rounds 1–3, ×2 for rounds 4–6 and ×3 from round 7 onward. After losing health, while below the four-item inventory limit, the player chooses one of two randomly offered items. The four items are Syringe (+2 health), Dice (draw two cards and choose one), Cheater (force an opponent to draw one card), and Scissors (remove one of the player's cards). Items are consumed when used and can repeat in the inventory.
+
+The detailed event catalogue and some remaining card/game rules were not specified in the confirmed requirements, so no unapproved event effects have been invented in this implementation. The bot uses a conventional 52-card deck with aces valued as 11 or 1 and face cards as 10; AI opponents draw until reaching at least 17. These defaults are implementation assumptions and can be changed when the remaining rules are confirmed.
 
 ## CAPTCHA Challenge Bot
 
@@ -125,7 +139,7 @@ Supervisor запускает процесс командой `/startbot anonymo
 
 ## Docker deployment
 
-Docker Compose runs Admin Bot and Supervisor in separate containers. Supervisor starts and monitors the three independent bot processes inside its container. The Admin Bot and child bots share one named Docker volume for the SQLite database.
+Docker Compose runs Admin Bot and Supervisor in separate containers. Supervisor starts and monitors the four independent bot processes inside its container. The Admin Bot and child bots share one named Docker volume for the SQLite database.
 
 Prerequisites:
 - Docker Engine and the Docker Compose v2 plugin.
@@ -142,7 +156,7 @@ docker compose logs -f
 
 The Admin container receives only its own Telegram token and the settings it needs. Supervisor receives the worker configuration, then builds each child environment from an allowlist: shared database/logging settings, that bot's own `TG_SYSTEM_*` settings, required OS variables, and selected proxy/certificate/GPU runtime variables. Unrelated host secrets such as cloud or API keys are not inherited. Managed children also disable dotenv reload, preventing them from reading sibling bots' secrets from the shared local `.env` file.
 
-The stack starts Admin Bot and Supervisor. Start the user-facing bots from the owner-only Admin Bot using `/startbot companion`, `/startbot anonymous`, or `/startbot captcha`. They can be stopped and restarted independently. A supervisor restart stops its child processes; after the stack returns, start the required bots again from Admin Bot.
+The stack starts Admin Bot and Supervisor. Start the user-facing bots from the owner-only Admin Bot using `/startbot blackjack`, `/startbot companion`, `/startbot anonymous`, or `/startbot captcha`. They can be stopped and restarted independently. A supervisor restart stops its child processes; after the stack returns, start the required bots again from Admin Bot.
 
 Stop the stack without deleting persistent data:
 
