@@ -58,6 +58,7 @@ async def test_companion_persists_separate_histories(database, tmp_path):
         assert [row["content"] for row in rows_b] == [
             "hello from B", "reply to: hello from B"
         ]
+        assert service._user_locks == {}
     finally:
         await service.close()
 
@@ -118,6 +119,7 @@ async def test_companion_rejects_request_waiting_on_user_lock_during_shutdown(
     with pytest.raises(RuntimeError, match="not accepting requests"):
         await asyncio.wait_for(waiting, timeout=1)
     await asyncio.wait_for(closing, timeout=1)
+    assert service._user_locks == {}
 
 
 @pytest.mark.asyncio
