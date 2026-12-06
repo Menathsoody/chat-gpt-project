@@ -170,7 +170,7 @@ class LlamaServerRuntime:
     async def _wait_until_ready(self) -> None:
         health_url = self._health_url()
         deadline = asyncio.get_running_loop().time() + self.startup_timeout
-        async with httpx.AsyncClient(timeout=2.0) as client:
+        async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
             while asyncio.get_running_loop().time() < deadline:
                 process = self._process
                 if process is None or process.returncode is not None:
