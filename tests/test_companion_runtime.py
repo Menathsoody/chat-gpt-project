@@ -78,6 +78,14 @@ def test_health_url_keeps_ipv4_and_dns_hosts():
     assert runtime._health_url() == "http://model-host:8080/health"
 
 
+def test_health_url_uses_loopback_for_wildcard_bind_addresses():
+    runtime = make_runtime(None, "llama-server")
+    runtime.host = "0.0.0.0"
+    assert runtime._health_url() == "http://127.0.0.1:8080/health"
+    runtime.host = "::"
+    assert runtime._health_url() == "http://[::1]:8080/health"
+
+
 def test_managed_mode_requires_existing_model(tmp_path):
     with pytest.raises(LlamaServerRuntimeError, match="does not exist"):
         make_runtime(tmp_path / "missing.gguf", "llama-server").build_command()
