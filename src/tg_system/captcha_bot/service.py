@@ -209,11 +209,22 @@ class CaptchaService:
         if not 1 <= limit <= 1000:
             raise ValueError("CAPTCHA expiry batch limit must be between 1 and 1000")
         now = self._now()
+        now_text = self._iso(now)
         rows = await self._database.fetch_all(
-            """SELECT telegram_id, task_message_id, task_expires_at FROM captcha_state
-               WHERE task_status = 'active' AND task_expires_at <= ?
-               ORDER BY task_expires_at, telegram_id LIMIT ?""",
-            (self._iso(now), limit),
+            """SELECT s.telegram_id, s.task_message_id, s.task_expires_at,
+                      CASE WHEN EXISTS (
+                          SELECT 1 FROM whitelist_entries AS w
+                          WHERE w.telegram_id = s.telegram_id AND w.bot_name = 'captcha'
+                      ) AND NOT EXISTS (
+                          SELECT 1 FROM user_blocks AS b
+                          WHERE b.telegram_id = s.telegram_id
+                            AND (b.bot_name IS NULL OR b.bot_name = 'captcha')
+                            AND (b.expires_at IS NULL OR b.expires_at > ?)
+                      ) THEN 1 ELSE 0 END AS can_notify
+               FROM captcha_state AS s
+               WHERE s.task_status = 'active' AND s.task_expires_at <= ?
+               ORDER BY s.task_expires_at, s.telegram_id LIMIT ?""",
+            (now_text, now_text, limit),
         )
         expired: list[dict[str, int | None]] = []
         for row in rows:
@@ -228,7 +239,7 @@ class CaptchaService:
                     expected_expiry=str(row["task_expires_at"]),
                     expired_at=self._iso(now),
                 )
-            if closed and row["task_message_id"] is not None:
+            if closed and row["task_message_id"] is not None and row["can_notify"]:
                 expired.append({
                     "telegram_id": telegram_id,
                     "message_id": int(row["task_message_id"]),
