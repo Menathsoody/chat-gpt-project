@@ -240,8 +240,12 @@ class Database:
             self._connection = connection
             await self.apply_migrations()
         except BaseException:
-            await connection.close()
-            self._connection = None
+            try:
+                await connection.close()
+            except Exception:
+                logger.exception("Could not close SQLite connection after open failure")
+            else:
+                self._connection = None
             raise
 
         logger.info("Database connection opened: %s", self._path.name)
