@@ -165,7 +165,7 @@ For Docker deployments, place the backup in the project's `backups` directory an
 docker compose run --rm --no-deps supervisor python -m tg_system.core.restore_backup --backup /backups/your-backup.sqlite3 --confirm RESTORE
 ```
 
-The restore utility validates SQLite integrity and the supported schema version before replacing anything. If a database already exists, it first creates a timestamped `.pre-restore-*.sqlite3` safety copy in the persistent data directory. A failed validation leaves the configured database untouched. The Docker Admin service writes backups to the host-mounted `./backups` directory using `TG_SYSTEM_BACKUP_DIRECTORY=/backups`; Supervisor mounts the same directory read-only at `/backups` for restore operations.
+The restore utility checks SQLite integrity, the complete migration history, and the exact schema expected by this application. Unexpected tables, indexes, views, or triggers are rejected. Before touching the database, it acquires the OS locks used by Supervisor and the supported bot processes; it refuses to continue if any service is running and holds those locks until the replacement finishes. If a database already exists, it first creates a timestamped `.pre-restore-*.sqlite3` safety copy in the persistent data directory. A failed validation leaves the configured database untouched. The Docker Admin service writes backups to the host-mounted `./backups` directory using `TG_SYSTEM_BACKUP_DIRECTORY=/backups`; Supervisor mounts the same directory read-only at `/backups` for restore operations.
 
 ### llama.cpp connection from Docker
 
