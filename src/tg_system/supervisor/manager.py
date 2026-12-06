@@ -89,46 +89,59 @@ class ProcessManager:
         """Start a registered process; repeated start requests are idempotent."""
         item = self._get_item(name)
         async with self._lock:
-            if item.process is not None and item.process.returncode is None:
-                return self._snapshot(item)
-            item.restart_times.clear()
-            await self._spawn(item, is_restart=False)
-            return self._snapshot(item)
+            return await self._start_locked(item)
 
     async def stop(self, name: str) -> ProcessSnapshot:
         """Stop a process gracefully, escalating to kill after the timeout."""
         item = self._get_item(name)
         async with self._lock:
-            process = item.process
-            if process is None or process.returncode is not None:
-                item.process = None
-                item.state = "stopped"
-                return self._snapshot(item)
-
-            item.expected_stop = True
-            item.state = "stopped"
-            try:
-                process.terminate()
-            except ProcessLookupError:
-                pass
-            try:
-                await asyncio.wait_for(process.wait(), timeout=self._stop_timeout)
-            except TimeoutError:
-                logger.warning("Process %s did not stop in time; killing it", name)
-                try:
-                    process.kill()
-                except ProcessLookupError:
-                    pass
-                await process.wait()
-            item.process = None
-            item.expected_stop = False
-            await self._record_event(name, "stopped", process.pid, None)
-            return self._snapshot(item)
+            return await self._stop_locked(item)
 
     async def restart(self, name: str) -> ProcessSnapshot:
-        """Restart a process without allowing its monitor to auto-restart it."""
-        await self.stop(name)
-        return await self.start(name)
+        """Stop and start a process as one serialized manager operation."""
+        item = self._get_item(name)
+        async with self._lock:
+            await self._stop_locked(item)
+            item.restart_times.clear()
+            return await self._start_locked(item)
+
+    async def _start_locked(self, item: _ManagedProcess) -> ProcessSnapshot:
+        """Start a process while the manager lock is held."""
+        if item.process is not None and item.process.returncode is None:
+            return self._snapshot(item)
+        item.restart_times.clear()
+        await self._spawn(item, is_restart=False)
+        return self._snapshot(item)
+
+    async def _stop_locked(self, item: _ManagedProcess) -> ProcessSnapshot:
+        """Stop a process while the manager lock is held."""
+        process = item.process
+        if process is None or process.returncode is not None:
+            item.process = None
+            item.state = "stopped"
+            return self._snapshot(item)
+
+        item.expected_stop = True
+        item.state = "stopped"
+        try:
+            process.terminate()
+        except ProcessLookupError:
+            pass
+        try:
+            await asyncio.wait_for(process.wait(), timeout=self._stop_timeout)
+        except TimeoutError:
+            logger.warning(
+                "Process %s did not stop in time; killing it", item.definition.name
+            )
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            await process.wait()
+        item.process = None
+        item.expected_stop = False
+        await self._record_event(item.definition.name, "stopped", process.pid, None)
+        return self._snapshot(item)
 
     async def status(self, name: str) -> ProcessSnapshot:
         """Return the latest state for one registered process."""
