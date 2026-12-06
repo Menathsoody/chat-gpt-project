@@ -12,6 +12,7 @@ from tg_system.core.activity import ActivityTracker
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
+from tg_system.core.parent_guard import run_polling_with_parent_guard
 
 
 async def _run() -> None:
@@ -34,7 +35,8 @@ async def _run() -> None:
             run_scheduler(bot, service),
             name="captcha-scheduler",
         )
-        await dispatcher.start_polling(
+        await run_polling_with_parent_guard(
+            dispatcher,
             bot,
             allowed_updates=dispatcher.resolve_used_update_types(),
         )
