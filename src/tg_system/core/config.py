@@ -24,7 +24,6 @@ class Settings(BaseSettings):
 
     owner_telegram_id: PositiveInt | None = None
     admin_bot_token: str | None = None
-    blackjack_bot_token: str | None = None
     companion_bot_token: str | None = None
     anonymous_bot_token: str | None = None
     captcha_bot_token: str | None = None
@@ -62,7 +61,7 @@ class Settings(BaseSettings):
     companion_history_scan_limit: PositiveInt = 500
 
     @field_validator(
-        "admin_bot_token", "blackjack_bot_token", "companion_bot_token",
+        "admin_bot_token", "companion_bot_token",
         "anonymous_bot_token", "captcha_bot_token", "companion_api_key", mode="before",
     )
     @classmethod
