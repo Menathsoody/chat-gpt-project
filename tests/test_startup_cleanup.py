@@ -22,6 +22,17 @@ class _FakeDatabase:
         self.is_open = False
 
 
+class _FakeBotLock:
+    def __init__(self, *_args, **_kwargs):
+        self.released = False
+
+    async def acquire(self, *, wait=False):
+        return None
+
+    def release(self):
+        self.released = True
+
+
 class _FakeActivity:
     def __init__(self, *_args, **_kwargs):
         self.closed = False
@@ -74,6 +85,7 @@ async def test_anonymous_closes_database_if_bot_construction_fails(monkeypatch):
     )
     monkeypatch.setattr(anonymous_main, "configure_logging", lambda _level: None)
     monkeypatch.setattr(anonymous_main, "Database", lambda *_args, **_kwargs: database)
+    monkeypatch.setattr(anonymous_main, "BotInstanceLock", _FakeBotLock)
     monkeypatch.setattr(anonymous_main, "ActivityTracker", lambda *_args: activity)
     monkeypatch.setattr(anonymous_main, "Bot", _raise_invalid_token)
 
@@ -100,6 +112,7 @@ async def test_captcha_closes_database_if_bot_construction_fails(monkeypatch):
     )
     monkeypatch.setattr(captcha_main, "configure_logging", lambda _level: None)
     monkeypatch.setattr(captcha_main, "Database", lambda *_args, **_kwargs: database)
+    monkeypatch.setattr(captcha_main, "BotInstanceLock", _FakeBotLock)
     monkeypatch.setattr(captcha_main, "ActivityTracker", lambda *_args: activity)
     monkeypatch.setattr(captcha_main, "Bot", _raise_invalid_token)
 
