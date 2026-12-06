@@ -109,6 +109,11 @@ class Database:
     def is_open(self) -> bool:
         return self._connection is not None
 
+    @property
+    def path(self) -> Path:
+        """Return the configured database file path."""
+        return self._path
+
     async def open(self) -> None:
         """Open the database and apply safe connection settings."""
         if self._connection is not None:
