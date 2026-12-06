@@ -734,6 +734,7 @@ async def test_stop_reports_terminate_permission_error_and_keeps_process(
 
 def test_child_environment_passes_only_blackjack_token_to_blackjack(database, monkeypatch):
     monkeypatch.setenv("TG_SYSTEM_BLACKJACK_BOT_TOKEN", "blackjack-secret")
+    monkeypatch.setenv("TG_SYSTEM_OWNER_TELEGRAM_ID", "12345")
     monkeypatch.setenv("TG_SYSTEM_COMPANION_BOT_TOKEN", "companion-secret")
     environment = ProcessManager._child_environment(default_registry()["blackjack"])
     assert environment["TG_SYSTEM_BLACKJACK_BOT_TOKEN"] == "blackjack-secret"
