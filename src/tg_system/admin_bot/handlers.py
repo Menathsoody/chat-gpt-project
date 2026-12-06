@@ -46,6 +46,27 @@ def _parse_page_number(value: str | None) -> int | None:
     return page if 1 <= page <= MAX_TELEGRAM_ID else None
 
 
+async def _load_scores_page(
+    database: Database, page: int
+) -> tuple[int, int, list[dict[str, int]]]:
+    """Load one bounded CAPTCHA score page and its total page count."""
+    count_row = await database.fetch_one("SELECT COUNT(*) AS total FROM captcha_scores")
+    total = int(count_row["total"]) if count_row is not None else 0
+    page_count = (total + SCORES_PAGE_SIZE - 1) // SCORES_PAGE_SIZE
+    if total == 0 or page > page_count:
+        return total, page_count, []
+
+    rows = await database.fetch_all(
+        """SELECT telegram_id, points FROM captcha_scores
+           ORDER BY points DESC, telegram_id LIMIT ? OFFSET ?""",
+        (SCORES_PAGE_SIZE, (page - 1) * SCORES_PAGE_SIZE),
+    )
+    return total, page_count, [
+        {"telegram_id": int(row["telegram_id"]), "points": int(row["points"])}
+        for row in rows
+    ]
+
+
 def _owner_only(owner_id: int):
     async def check(message: Message) -> bool:
         return (
@@ -333,22 +354,14 @@ def build_router(
             await message.answer("Формат: /scores [номер_страницы]")
             return
 
-        count_row = await database.fetch_one("SELECT COUNT(*) AS total FROM captcha_scores")
-        total = int(count_row["total"]) if count_row is not None else 0
+        total, page_count, rows = await _load_scores_page(database, page)
         if total == 0:
             await message.answer("Таблица результатов пока пуста.")
             return
-
-        page_count = (total + SCORES_PAGE_SIZE - 1) // SCORES_PAGE_SIZE
         if page > page_count:
             await message.answer(f"Такой страницы нет. Всего страниц: {page_count}.")
             return
 
-        rows = await database.fetch_all(
-            """SELECT telegram_id, points FROM captcha_scores
-               ORDER BY points DESC, telegram_id LIMIT ? OFFSET ?""",
-            (SCORES_PAGE_SIZE, (page - 1) * SCORES_PAGE_SIZE),
-        )
         lines = [f"Результаты CAPTCHA — страница {page}/{page_count} (участников: {total}):"]
         lines.extend(
             f"{(page - 1) * SCORES_PAGE_SIZE + index}. "
