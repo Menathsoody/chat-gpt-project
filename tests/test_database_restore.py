@@ -165,3 +165,24 @@ def test_restore_refuses_while_supervisor_holds_its_lock(tmp_path) -> None:
 
     with sqlite3.connect(database) as current:
         assert current.execute("SELECT telegram_id FROM users").fetchone()[0] == 222
+
+
+
+def test_restore_rejects_backup_with_foreign_key_violations(tmp_path) -> None:
+    backup = tmp_path / "orphaned-records.sqlite3"
+    database = tmp_path / "live.sqlite3"
+    _create_valid_database(backup, user_id=111)
+    with sqlite3.connect(backup) as connection:
+        connection.execute(
+            """INSERT INTO whitelist_entries
+               (telegram_id, bot_name, created_at)
+               VALUES (999999, 'captcha', '2026-01-02T00:00:00Z')"""
+        )
+
+    _create_valid_database(database, user_id=222)
+
+    with pytest.raises(RuntimeError, match="foreign_key_check"):
+        restore_database(backup, database)
+
+    with sqlite3.connect(database) as current:
+        assert current.execute("SELECT telegram_id FROM users").fetchone()[0] == 222
