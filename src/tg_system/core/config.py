@@ -36,15 +36,37 @@ class Settings(BaseSettings):
     supervisor_restart_window_seconds: float = Field(default=300.0, gt=0, le=86400)
     supervisor_restart_delay_seconds: float = Field(default=2.0, ge=0, le=300)
 
+    # AI Companion / llama.cpp API settings.
+    companion_api_base_url: str = "http://127.0.0.1:8080"
+    companion_api_key: str | None = None
+    companion_model: str = "local-model"
+    companion_system_prompt_path: Path = Path("config/companion_system_prompt.txt")
+    companion_context_size: PositiveInt = 4096
+    companion_max_tokens: PositiveInt = 512
+    companion_temperature: float = Field(default=0.7, ge=0, le=2)
+    companion_top_p: float = Field(default=0.9, gt=0, le=1)
+    companion_request_timeout_seconds: float = Field(default=180.0, gt=0, le=1800)
+    companion_max_concurrent_requests: int = Field(default=1, ge=1, le=16)
+    companion_queue_maxsize: PositiveInt = 100
+    companion_history_scan_limit: PositiveInt = 500
+
     @field_validator(
         "admin_bot_token", "blackjack_bot_token", "companion_bot_token",
-        "anonymous_bot_token", "captcha_bot_token", mode="before",
+        "anonymous_bot_token", "captcha_bot_token", "companion_api_key", mode="before",
     )
     @classmethod
     def normalize_optional_token(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator("companion_api_base_url")
+    @classmethod
+    def validate_companion_url(cls, value: str) -> str:
+        normalized = value.strip().rstrip("/")
+        if not normalized.startswith(("http://", "https://")):
+            raise ValueError("Companion API URL must use http:// or https://")
+        return normalized
 
 
 @lru_cache(maxsize=1)
