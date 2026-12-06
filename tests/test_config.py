@@ -51,3 +51,16 @@ def test_backup_directory_is_configurable():
 def test_supervisor_shutdown_timeout_covers_managed_model_shutdown():
     settings = Settings(_env_file=None)
     assert settings.supervisor_stop_timeout_seconds >= 15
+
+
+def test_managed_companion_requires_supervisor_timeout_margin():
+    with pytest.raises(ValidationError, match="must exceed"):
+        Settings(
+            _env_file=None,
+            companion_server_mode="managed",
+            companion_server_host="127.0.0.1",
+            companion_server_port=8080,
+            companion_api_base_url="http://127.0.0.1:8080",
+            companion_server_shutdown_timeout_seconds=15,
+            supervisor_stop_timeout_seconds=16,
+        )
