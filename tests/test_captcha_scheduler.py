@@ -213,7 +213,6 @@ async def test_message_id_persistence_finishes_before_scheduler_cancellation(
     scheduler = asyncio.create_task(run_scheduler(bot, service, interval=1))
     await asyncio.wait_for(persistence_started.wait(), timeout=1)
     scheduler.cancel()
-    await asyncio.sleep(0)
     release_persistence.set()
 
     with pytest.raises(asyncio.CancelledError):
