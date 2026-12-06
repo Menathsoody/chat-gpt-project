@@ -208,6 +208,48 @@ async def test_stale_delivery_result_cannot_modify_newer_challenge(database):
 
 
 @pytest.mark.asyncio
+async def test_expired_challenge_does_not_notify_blocked_user(database):
+    clock = Clock()
+    access = AccessService(database)
+    service = CaptchaService(database, randint=lambda low, high: low, now=clock)
+    await access.add_to_whitelist(88889, ("captcha",))
+    assert await service.register(88889)
+    clock.advance(hours=5)
+    challenge = await service.activate_due(88889)
+    assert challenge is not None
+    await service.set_task_message_id(
+        88889, 12345, challenge_number=challenge[0], task_expires_at=challenge[1]
+    )
+    await access.set_block(88889, "captcha", "blocked before expiry")
+    clock.advance(minutes=31)
+
+    assert await service.expire_due() == []
+    state = await database.fetch_one(
+        "SELECT task_status FROM captcha_state WHERE telegram_id = ?", (88889,)
+    )
+    assert state["task_status"] == "waiting"
+
+
+@pytest.mark.asyncio
+async def test_expired_challenge_does_not_notify_removed_user(database):
+    clock = Clock()
+    access = AccessService(database)
+    service = CaptchaService(database, randint=lambda low, high: low, now=clock)
+    await access.add_to_whitelist(88890, ("captcha",))
+    assert await service.register(88890)
+    clock.advance(hours=5)
+    challenge = await service.activate_due(88890)
+    assert challenge is not None
+    await service.set_task_message_id(
+        88890, 12346, challenge_number=challenge[0], task_expires_at=challenge[1]
+    )
+    await access.remove_from_whitelist(88890, "captcha")
+    clock.advance(minutes=31)
+
+    assert await service.expire_due() == []
+
+
+@pytest.mark.asyncio
 async def test_expire_due_does_not_close_replacement_challenge(database, monkeypatch) -> None:
     clock = Clock()
     service = CaptchaService(database, randint=lambda low, high: low, now=clock)
