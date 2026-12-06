@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 class _SendPacer:
-    """Serialize outbound send starts to stay below Telegram's global rate limit."""
+    """Enforce both global and per-chat Telegram send pacing."""
 
     def __init__(
         self,
@@ -73,7 +73,7 @@ async def _send_message_with_rate_limit_retry(
             exc.retry_after,
         )
         await asyncio.sleep(exc.retry_after)
-        await pacer.wait_turn()
+        await pacer.wait_turn(recipient_id)
         return await bot.send_message(
             recipient_id,
             text,
