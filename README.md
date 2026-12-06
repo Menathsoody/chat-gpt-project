@@ -46,3 +46,18 @@ Linux/macOS:
 Эти команды пока не запускались в локальном окружении пользователя. Тесты в репозитории — это добавленные проверки, а не подтверждение успешного запуска.
 
 Подробная архитектура: [docs/architecture.md](docs/architecture.md).
+
+
+## Process Supervisor
+
+The supervisor is a separate process responsible for the lifecycle of the four user-facing bots. It accepts only validated `start`, `stop`, and `restart` commands from the SQLite-backed command queue.
+
+Run it from the project root after installing the package:
+
+```bash
+python -m tg_system.supervisor
+```
+
+The bot entry-point modules are added in their respective implementation stages. Until then, the supervisor infrastructure and command queue can be tested, but bot processes cannot yet be launched.
+
+Supervisor settings use the `TG_SYSTEM_SUPERVISOR_*` environment prefix. See `.env.example` for the available defaults.
