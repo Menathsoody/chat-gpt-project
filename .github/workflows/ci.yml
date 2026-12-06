@@ -31,3 +31,18 @@ jobs:
           docker compose -f compose.yaml -f compose.gpu.yaml config --quiet
       - name: Build Docker image
         run: docker build --tag tg-system:ci .
+
+  windows-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install project
+        run: python -m pip install -e ".[dev]"
+      - name: Lint
+        run: ruff check .
+      - name: Tests
+        run: pytest -q
