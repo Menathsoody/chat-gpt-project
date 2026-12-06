@@ -312,18 +312,22 @@ def build_router(
         if target is None:
             rows = await database.fetch_all(
                 """SELECT bot_name, COUNT(*) AS sessions,
-                          SUM(CASE WHEN ended_at IS NOT NULL
-                              THEN (julianday(ended_at) - julianday(started_at)) * 86400
-                              ELSE 0 END) AS known_seconds,
+                          SUM(
+                              (julianday(COALESCE(ended_at, last_seen_at, started_at))
+                               - julianday(started_at)) * 86400
+                          ) AS known_seconds,
+                          SUM(CASE WHEN ended_at IS NULL THEN 1 ELSE 0 END) AS active_sessions,
                           MAX(started_at) AS last_started
                    FROM bot_activity GROUP BY bot_name ORDER BY bot_name"""
             )
         else:
             rows = await database.fetch_all(
                 """SELECT bot_name, COUNT(*) AS sessions,
-                          SUM(CASE WHEN ended_at IS NOT NULL
-                              THEN (julianday(ended_at) - julianday(started_at)) * 86400
-                              ELSE 0 END) AS known_seconds,
+                          SUM(
+                              (julianday(COALESCE(ended_at, last_seen_at, started_at))
+                               - julianday(started_at)) * 86400
+                          ) AS known_seconds,
+                          SUM(CASE WHEN ended_at IS NULL THEN 1 ELSE 0 END) AS active_sessions,
                           MAX(started_at) AS last_started
                    FROM bot_activity WHERE bot_name = ? GROUP BY bot_name""",
                 (target,),
@@ -338,8 +342,9 @@ def build_router(
         for row in rows:
             seconds = max(0, int(row["known_seconds"] or 0))
             lines.append(
-                f"• {row['bot_name']}: сессий {row['sessions']}; "
-                f"известная длительность {seconds // 3600} ч {(seconds % 3600) // 60} мин; "
+                f"• {row['bot_name']}: сессий {row['sessions']} "
+                f"(сейчас активных: {row['active_sessions']}); "
+                f"учтённая длительность {seconds // 3600} ч {(seconds % 3600) // 60} мин; "
                 f"последний старт {row['last_started'] or '—'}"
             )
         await message.answer("\n".join(lines))
