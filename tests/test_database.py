@@ -25,7 +25,7 @@ async def test_open_applies_initial_schema(database):
     )
     table_names = {row["name"] for row in rows}
     assert {"users", "whitelist_entries", "user_blocks", "bot_activity",
-            "blackjack_invites", "blackjack_sessions",
+            "blackjack_invites", "blackjack_sessions", "companion_server_status",
             "companion_server_status"} <= table_names
 
 
