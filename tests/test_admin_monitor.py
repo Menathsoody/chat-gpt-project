@@ -25,6 +25,7 @@ async def test_system_monitor_reports_available_metrics(monkeypatch) -> None:
     monkeypatch.setattr(
         "tg_system.admin_bot.monitor.psutil.sensors_temperatures",
         lambda: {"cpu": [SimpleNamespace(current=55.5)]},
+        raising=False,
     )
     monkeypatch.setattr("tg_system.admin_bot.monitor.shutil.which", lambda _name: None)
 
@@ -89,6 +90,7 @@ async def test_system_monitor_skips_unavailable_disk_and_temperature_metrics(
     monkeypatch.setattr(
         "tg_system.admin_bot.monitor.psutil.sensors_temperatures",
         lambda: (_ for _ in ()).throw(NotImplementedError),
+        raising=False,
     )
     monkeypatch.setattr("tg_system.admin_bot.monitor.shutil.which", lambda _name: None)
 
