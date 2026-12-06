@@ -138,6 +138,19 @@ class ProcessManager:
             except ProcessLookupError:
                 pass
             await process.wait()
+        except asyncio.CancelledError:
+            # Do not abandon a live child when shutdown is interrupted.
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            try:
+                await asyncio.shield(process.wait())
+            finally:
+                item.process = None
+                item.expected_stop = False
+                item.state = "stopped"
+            raise
         item.process = None
         item.expected_stop = False
         await self._record_event(item.definition.name, "stopped", process.pid, None)
