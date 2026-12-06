@@ -12,6 +12,7 @@ from tg_system.ai_companion.runtime import LlamaServerRuntime
 from tg_system.ai_companion.service import CompanionService
 from tg_system.core.access import AccessService
 from tg_system.core.activity import ActivityTracker
+from tg_system.core.bot_lock import BotAlreadyRunningError, BotInstanceLock
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
@@ -76,6 +77,7 @@ async def _run() -> None:
 
     configure_logging(settings.log_level)
     database = Database(settings.database_path, settings.sqlite_busy_timeout_ms)
+    instance_lock = BotInstanceLock(settings.database_path, "companion")
     bot: Bot | None = None
     client: LlamaCppClient | None = None
     runtime: LlamaServerRuntime | None = None
@@ -83,6 +85,7 @@ async def _run() -> None:
     activity = ActivityTracker(database, "companion")
     parent_guard_task = start_supervisor_parent_guard()
     try:
+        await instance_lock.acquire(wait=parent_guard_task is not None)
         await database.open()
         if settings.companion_server_mode == "managed":
             runtime = LlamaServerRuntime(
@@ -128,13 +131,18 @@ async def _run() -> None:
             allowed_updates=dispatcher.resolve_used_update_types(),
         )
     finally:
-        await stop_supervisor_parent_guard(parent_guard_task)
-        await _close_resources(activity, service, client, bot, runtime, database)
+        try:
+            await stop_supervisor_parent_guard(parent_guard_task)
+            await _close_resources(activity, service, client, bot, runtime, database)
+        finally:
+            instance_lock.release()
 
 
 def main() -> None:
     try:
         asyncio.run(_run())
+    except BotAlreadyRunningError as exc:
+        logging.getLogger(__name__).warning("%s", exc)
     except (KeyboardInterrupt, asyncio.CancelledError):
         logging.getLogger(__name__).info("AI Companion stopped")
 
