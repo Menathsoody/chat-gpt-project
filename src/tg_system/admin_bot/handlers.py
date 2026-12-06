@@ -67,6 +67,7 @@ def build_router(
             "/unblock <telegram_id> [bot] — снять блокировку\n"
             "/blocks <telegram_id> — список блокировок\n"
             "/scores — таблица баллов CAPTCHA\n"
+            "/anonymous_logs [количество] — журнал анонимных сообщений\n"
             "/stats [bot] — статистика активности\n"
             "/backup — создать резервную копию\n"
             "/pc — доступные показатели компьютера\n"
@@ -283,7 +284,7 @@ def build_router(
         if not rows:
             await message.answer("Анонимных сообщений пока нет.")
             return
-        chunks: list[str] = ["Административный журнал Anonymous (автор виден только владельцу):"]
+        chunks: list[str] = [\n            "Административный журнал Anonymous (автор виден только владельцу):"\n        ]
         current = ""
         for row in rows:
             item = (
