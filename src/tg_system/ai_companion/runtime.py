@@ -13,22 +13,16 @@ import httpx
 logger = logging.getLogger(__name__)
 
 _SERVER_ENV_ALLOWLIST = frozenset({
-    "ALL_PROXY",
     "CUDA_HOME",
     "CUDA_PATH",
     "DYLD_LIBRARY_PATH",
     "HOME",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
     "LANG",
     "LANGUAGE",
     "LD_LIBRARY_PATH",
-    "NO_PROXY",
     "PATH",
     "PROGRAMDATA",
     "PUBLIC",
-    "SSL_CERT_DIR",
-    "SSL_CERT_FILE",
     "SYSTEMROOT",
     "TEMP",
     "TMP",
