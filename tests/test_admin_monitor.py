@@ -1,6 +1,5 @@
 """Tests for Admin Bot system monitoring."""
 
-import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -17,7 +16,7 @@ async def test_system_monitor_reports_available_metrics(monkeypatch) -> None:
     )
     monkeypatch.setattr(
         "tg_system.admin_bot.monitor.psutil.disk_partitions",
-        lambda all=False: [SimpleNamespace(mountpoint="/")],
+        lambda **_kwargs: [SimpleNamespace(mountpoint="/")],
     )
     monkeypatch.setattr(
         "tg_system.admin_bot.monitor.psutil.disk_usage",
@@ -80,7 +79,7 @@ async def test_system_monitor_skips_unavailable_disk_and_temperature_metrics(
     )
     monkeypatch.setattr(
         "tg_system.admin_bot.monitor.psutil.disk_partitions",
-        lambda all=False: [SimpleNamespace(mountpoint="/unavailable")],
+        lambda **_kwargs: [SimpleNamespace(mountpoint="/unavailable")],
     )
 
     def denied(_mount):
