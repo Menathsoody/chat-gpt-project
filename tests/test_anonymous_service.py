@@ -120,3 +120,13 @@ async def test_concurrent_messages_cannot_bypass_rate_limit(database) -> None:
         "accepted",
         "rate_limited",
     ]
+
+
+
+@pytest.mark.asyncio
+async def test_anonymous_rejects_text_over_telegram_utf16_limit(database):
+    service = AnonymousService(database)
+    await AccessService(database).add_to_whitelist(101, ("anonymous",))
+    await service.register(101)
+
+    assert (await service.prepare_message(101, "😀" * 2049))["status"] == "too_long"
