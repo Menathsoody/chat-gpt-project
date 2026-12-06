@@ -9,7 +9,7 @@ from aiogram.filters.command import CommandObject
 from aiogram.types import Message
 
 from tg_system.admin_bot.monitor import SystemMonitor
-from tg_system.core.access import AccessService, WHITELISTED_BOTS
+from tg_system.core.access import WHITELISTED_BOTS, AccessService
 from tg_system.core.database import Database
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 
@@ -214,7 +214,9 @@ def build_router(
         target = parts[1].lower()
         bot_name = None if target == "all" else target
         if bot_name is not None and bot_name not in BOT_NAMES:
-            await message.answer("Неизвестный бот. Допустимо: all, blackjack, companion, anonymous, captcha.")
+            await message.answer(
+                "Неизвестный бот. Допустимо: all, blackjack, companion, anonymous, captcha."
+            )
             return
         reason = parts[2] if len(parts) > 2 else None
         await access.set_block(telegram_id, bot_name, reason)
@@ -318,7 +320,9 @@ def build_router(
             saved = await database.backup_to(destination)
         except Exception:
             logging.getLogger(__name__).exception("Admin Bot backup failed")
-            await message.answer("Не удалось создать или проверить резервную копию. Подробности в журнале.")
+            await message.answer(
+                "Не удалось создать или проверить резервную копию. Подробности в журнале."
+            )
             return
         await message.answer(f"Резервная копия создана и проверена: {saved.name}")
 
