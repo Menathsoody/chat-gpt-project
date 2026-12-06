@@ -159,6 +159,8 @@ class CompanionService:
         while True:
             request = await self._queue.get()
             try:
+                if request.future.cancelled():
+                    continue
                 try:
                     answer = await self._generate(request.telegram_id, request.text)
                 except asyncio.CancelledError:
