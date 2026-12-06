@@ -118,7 +118,10 @@ class LlamaServerRuntime:
     def _health_url(self) -> str:
         """Build a valid health URL for IPv4, IPv6, and DNS host names."""
         probe_host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(self.host, self.host)
-        host = f"[{probe_host}]" if ":" in probe_host and not probe_host.startswith("[") else probe_host
+        if ":" in probe_host and not probe_host.startswith("["):
+            host = f"[{probe_host}]"
+        else:
+            host = probe_host
         return f"http://{host}:{self.port}/health"
 
     async def _wait_until_ready(self) -> None:
