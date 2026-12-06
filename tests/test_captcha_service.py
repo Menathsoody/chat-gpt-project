@@ -245,3 +245,41 @@ async def test_expire_due_does_not_close_replacement_challenge(database, monkeyp
     )
     assert row["task_status"] == "active"
     assert row["challenge_number"] == 42
+
+
+@pytest.mark.asyncio
+async def test_expire_due_validates_and_bounds_batch_size(database):
+    clock = Clock()
+    access = AccessService(database)
+    service = CaptchaService(database, randint=lambda low, high: low, now=clock)
+    with pytest.raises(ValueError, match="expiry batch limit"):
+        await service.expire_due(0)
+    with pytest.raises(ValueError, match="expiry batch limit"):
+        await service.expire_due(1001)
+
+    for telegram_id in (81001, 81002, 81003):
+        await access.add_to_whitelist(telegram_id, ("captcha",))
+        assert await service.register(telegram_id)
+    clock.advance(hours=5)
+    for index, telegram_id in enumerate((81001, 81002, 81003), start=1):
+        challenge = await service.activate_due(telegram_id)
+        assert challenge is not None
+        await service.set_task_message_id(
+            telegram_id,
+            91000 + index,
+            challenge_number=challenge[0],
+            task_expires_at=challenge[1],
+        )
+    clock.advance(minutes=31)
+
+    first_batch = await service.expire_due(limit=1)
+    assert len(first_batch) == 1
+    active = await database.fetch_one(
+        "SELECT COUNT(*) AS total FROM captcha_state WHERE task_status = 'active'"
+    )
+    assert active["total"] == 2
+
+    second_batch = await service.expire_due(limit=1)
+    third_batch = await service.expire_due(limit=1)
+    assert len(second_batch) == 1
+    assert len(third_batch) == 1
