@@ -117,7 +117,12 @@ class Settings(BaseSettings):
                     "Managed llama-server must bind to a loopback address; use "
                     "external mode with HTTPS for a remote server"
                 )
-            actual_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            if parsed.scheme != "http":
+                raise ValueError(
+                    "Managed llama-server currently uses plain HTTP on loopback; "
+                    "set COMPANION_API_BASE_URL to http://"
+                )
+            actual_port = parsed.port or 80
             address_mismatch = parsed.hostname != self.companion_server_host
             port_mismatch = actual_port != self.companion_server_port
             if address_mismatch or port_mismatch:
