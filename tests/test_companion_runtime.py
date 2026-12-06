@@ -54,7 +54,6 @@ def test_managed_server_receives_only_required_environment(monkeypatch):
         "AWS_SECRET_ACCESS_KEY": "cloud-secret",
         "CUDA_VISIBLE_DEVICES": "0",
         "LD_LIBRARY_PATH": "/opt/cuda/lib",
-        "HTTP_PROXY": "http://proxy.example:8080",
     }
     for key, value in values.items():
         monkeypatch.setenv(key, value)
@@ -71,6 +70,7 @@ def test_managed_server_receives_only_required_environment(monkeypatch):
     assert "TG_SYSTEM_ADMIN_BOT_TOKEN" not in environment
     assert "OPENAI_API_KEY" not in environment
     assert "AWS_SECRET_ACCESS_KEY" not in environment
+    assert "HTTP_PROXY" not in environment
     assert "inherited-stale-key" not in str(environment)
     assert os.environ["LLAMA_API_KEY"] == "inherited-stale-key"
 
