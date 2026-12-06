@@ -157,7 +157,12 @@ The Admin Bot creates consistent, integrity-checked backups with `/backup`. Rest
    ```
 4. Check the printed pre-restore safety-copy path, then start the stack: `docker compose up -d`.
 
-The restore utility validates SQLite integrity and the supported schema version before replacing anything. If a database already exists, it first creates a timestamped `.pre-restore-*.sqlite3` safety copy. A failed validation leaves the configured database untouched. For Docker deployments, perform the restore from the host with the project environment installed and `TG_SYSTEM_DATABASE_PATH` set to the extracted database file path, or use an equivalent maintenance container with the named volume mounted and every application container stopped.
+For Docker deployments, place the backup in the project's `backups` directory and, while the stack is down, run:
+```bash
+docker compose run --rm --no-deps supervisor python -m tg_system.core.restore_backup --backup /backups/your-backup.sqlite3 --confirm RESTORE
+```
+
+The restore utility validates SQLite integrity and the supported schema version before replacing anything. If a database already exists, it first creates a timestamped `.pre-restore-*.sqlite3` safety copy in the persistent data directory. A failed validation leaves the configured database untouched. The Docker Supervisor service mounts `./backups` read-only at `/backups` for this maintenance operation.
 
 ### llama.cpp connection from Docker
 
