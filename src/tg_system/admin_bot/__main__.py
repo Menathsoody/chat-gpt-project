@@ -1,0 +1,67 @@
+"""Start the owner-only Admin Bot as an independent process."""
+
+import asyncio
+import logging
+
+from aiogram import Bot, Dispatcher
+from aiogram.types import BotCommand
+
+from tg_system.admin_bot.handlers import build_router
+from tg_system.core.config import get_settings
+from tg_system.core.database import Database
+from tg_system.core.logging import configure_logging
+from tg_system.supervisor.command_queue import SupervisorCommandQueue
+from tg_system.supervisor.registry import default_registry
+
+
+async def _run() -> None:
+    settings = get_settings()
+    if not settings.admin_bot_token:
+        raise RuntimeError("TG_SYSTEM_ADMIN_BOT_TOKEN is required")
+    if settings.owner_telegram_id is None:
+        raise RuntimeError("TG_SYSTEM_OWNER_TELEGRAM_ID is required")
+
+    configure_logging(settings.log_level)
+    database = Database(settings.database_path, settings.sqlite_busy_timeout_ms)
+    await database.open()
+    bot = Bot(token=settings.admin_bot_token)
+    dispatcher = Dispatcher()
+    registry = default_registry()
+    queue = SupervisorCommandQueue(database, registry)
+    dispatcher.include_router(
+        build_router(database, settings.owner_telegram_id, queue)
+    )
+    commands = [
+        BotCommand(command="start", description="Открыть панель управления"),
+        BotCommand(command="help", description="Список команд"),
+        BotCommand(command="bots", description="Состояние всех ботов"),
+        BotCommand(command="startbot", description="Запустить бота"),
+        BotCommand(command="stopbot", description="Остановить бота"),
+        BotCommand(command="restartbot", description="Перезапустить бота"),
+        BotCommand(command="add", description="Добавить в whitelist"),
+        BotCommand(command="remove", description="Удалить из whitelist"),
+        BotCommand(command="check", description="Проверить пользователя"),
+        BotCommand(command="list", description="Список whitelist"),
+        BotCommand(command="block", description="Заблокировать пользователя"),
+        BotCommand(command="unblock", description="Снять блокировку"),
+        BotCommand(command="blocks", description="Посмотреть блокировки"),
+        BotCommand(command="scores", description="Результаты CAPTCHA"),
+        BotCommand(command="pc", description="Мониторинг компьютера"),
+    ]
+    try:
+        await bot.set_my_commands(commands)
+        await dispatcher.start_polling(bot, allowed_updates=dispatcher.resolve_used_update_types())
+    finally:
+        await bot.session.close()
+        await database.close()
+
+
+def main() -> None:
+    try:
+        asyncio.run(_run())
+    except KeyboardInterrupt:
+        logging.getLogger(__name__).info("Admin Bot stopped")
+
+
+if __name__ == "__main__":
+    main()
