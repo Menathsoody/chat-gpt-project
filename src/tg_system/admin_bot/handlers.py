@@ -38,6 +38,7 @@ def build_router(
     database: Database,
     owner_id: int,
     command_queue: SupervisorCommandQueue,
+    backup_directory,
 ) -> Router:
     router = Router(name="admin")
     access = AccessService(database)
@@ -352,7 +353,7 @@ def build_router(
     @router.message(Command("backup"), owner_filter)
     async def backup(message: Message) -> None:
         destination = (
-            database.path.parent / "backups" /
+            backup_directory /
             f"tg_system_{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}.sqlite3"
         )
         try:
