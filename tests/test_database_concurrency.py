@@ -26,3 +26,33 @@ async def test_two_connections_can_initialize_same_file(tmp_path):
         assert [row["version"] for row in second_versions] == expected_versions
     finally:
         await asyncio.gather(first.close(), second.close())
+
+
+
+@pytest.mark.asyncio
+async def test_two_connections_serialize_concurrent_writes_without_lost_updates(tmp_path):
+    database_path = tmp_path / "concurrent-writes.sqlite3"
+    first = Database(database_path)
+    second = Database(database_path)
+    await asyncio.gather(first.open(), second.open())
+    try:
+        await first.execute("CREATE TABLE counter (value INTEGER NOT NULL)")
+        await first.execute("INSERT INTO counter (value) VALUES (0)")
+
+        async def increment(database: Database) -> None:
+            async with database.transaction() as connection:
+                cursor = await connection.execute(
+                    "UPDATE counter SET value = value + 1"
+                )
+                await cursor.close()
+
+        await asyncio.gather(
+            *(increment(first) for _ in range(50)),
+            *(increment(second) for _ in range(50)),
+        )
+
+        row = await first.fetch_one("SELECT value FROM counter")
+        assert row is not None
+        assert row["value"] == 100
+    finally:
+        await asyncio.gather(first.close(), second.close())
