@@ -349,7 +349,7 @@ def build_router(
 
     @router.message(Command("scores"), owner_filter)
     async def scores(message: Message, command: CommandObject) -> None:
-        page = _parse_scores_page((command.args or "").strip() or None)
+        page = _parse_page_number((command.args or "").strip() or None)
         if page is None:
             await message.answer("Формат: /scores [номер_страницы]")
             return
