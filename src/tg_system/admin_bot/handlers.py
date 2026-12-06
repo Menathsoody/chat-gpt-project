@@ -23,14 +23,14 @@ BLOCKS_PAGE_SIZE = 10
 
 
 def _parse_telegram_id(value: str) -> int | None:
-    if not value.isascii() or not value.isdecimal():
+    if not value.isascii() or not value.isdecimal() or len(value) > 19:
         return None
     telegram_id = int(value)
     return telegram_id if 0 < telegram_id <= MAX_TELEGRAM_ID else None
 
 
 def _parse_anonymous_log_limit(value: str) -> int | None:
-    if not value.isascii() or not value.isdecimal():
+    if not value.isascii() or not value.isdecimal() or len(value) > 3:
         return None
     limit = int(value)
     return limit if 1 <= limit <= 100 else None
@@ -40,7 +40,7 @@ def _parse_page_number(value: str | None) -> int | None:
     """Parse an optional one-based page number without accepting Unicode digits."""
     if value is None or value == "":
         return 1
-    if not value.isascii() or not value.isdecimal():
+    if not value.isascii() or not value.isdecimal() or len(value) > 19:
         return None
     page = int(value)
     return page if 1 <= page <= MAX_TELEGRAM_ID else None
