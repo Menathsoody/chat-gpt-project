@@ -179,3 +179,45 @@ async def test_no_expiry_notice_for_challenge_that_was_never_sent(monkeypatch) -
         await run_scheduler(bot, service, interval=1)
 
     assert bot.sent == []
+
+
+
+@pytest.mark.asyncio
+async def test_message_id_persistence_finishes_before_scheduler_cancellation(
+    monkeypatch,
+) -> None:
+    service = FakeService()
+    bot = FakeBot()
+    persistence_started = asyncio.Event()
+    release_persistence = asyncio.Event()
+    saved: list[tuple[int, int, str]] = []
+
+    async def delayed_persist(
+        telegram_id: int,
+        message_id: int,
+        *,
+        challenge_number: int,
+        task_expires_at: str,
+    ) -> bool:
+        persistence_started.set()
+        await release_persistence.wait()
+        saved.append((telegram_id, message_id, task_expires_at))
+        return True
+
+    service.set_task_message_id = delayed_persist
+
+    async def never_sleep(_delay: float) -> None:
+        await asyncio.Future()
+
+    monkeypatch.setattr(asyncio, "sleep", never_sleep)
+    scheduler = asyncio.create_task(run_scheduler(bot, service, interval=1))
+    await asyncio.wait_for(persistence_started.wait(), timeout=1)
+    scheduler.cancel()
+    await asyncio.sleep(0)
+    release_persistence.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(scheduler, timeout=1)
+
+    assert len(bot.sent) == 1
+    assert saved == [(12345, 987, "2026-12-06T13:00:00+00:00")]
