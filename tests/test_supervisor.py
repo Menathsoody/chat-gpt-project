@@ -231,3 +231,67 @@ def test_supervisor_instance_lock_rejects_second_owner_and_releases(tmp_path):
 
     second.acquire()
     second.release()
+
+
+
+@pytest.mark.asyncio
+async def test_stop_requested_during_restart_runs_after_restart(database, monkeypatch):
+    manager = ProcessManager(
+        database, default_registry(), project_root=Path.cwd(), stop_timeout=1
+    )
+    wait_entered = asyncio.Event()
+    release_wait = asyncio.Event()
+
+    class BlockingProcess:
+        pid = 1001
+        returncode = None
+
+        def terminate(self):
+            pass
+
+        async def wait(self):
+            wait_entered.set()
+            await release_wait.wait()
+            self.returncode = 0
+            return 0
+
+        def kill(self):
+            self.returncode = -9
+
+    class ReplacementProcess:
+        pid = 1002
+        returncode = None
+        terminated = False
+
+        def terminate(self):
+            self.terminated = True
+            self.returncode = 0
+
+        async def wait(self):
+            return self.returncode
+
+    original = BlockingProcess()
+    replacement = ReplacementProcess()
+    item = manager._items["captcha"]
+    item.process = original
+    item.state = "running"
+
+    async def fake_spawn(target, *, is_restart):
+        target.process = replacement
+        target.state = "running"
+
+    monkeypatch.setattr(manager, "_spawn", fake_spawn)
+
+    restarting = asyncio.create_task(manager.restart("captcha"))
+    await asyncio.wait_for(wait_entered.wait(), timeout=1)
+    stopping = asyncio.create_task(manager.stop("captcha"))
+    await asyncio.sleep(0)
+    release_wait.set()
+
+    await asyncio.wait_for(restarting, timeout=1)
+    result = await asyncio.wait_for(stopping, timeout=1)
+
+    assert replacement.terminated
+    assert result.state == "stopped"
+    assert item.process is None
+    await manager.close()
