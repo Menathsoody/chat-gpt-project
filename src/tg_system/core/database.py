@@ -270,6 +270,14 @@ class Database:
                     result = check.execute("PRAGMA integrity_check").fetchone()
                     if result is None or result[0] != "ok":
                         raise RuntimeError("SQLite backup integrity check failed")
+                    foreign_key_error = check.execute(
+                        "PRAGMA foreign_key_check"
+                    ).fetchone()
+                    if foreign_key_error is not None:
+                        raise RuntimeError(
+                            "SQLite backup foreign_key_check failed: "
+                            f"{tuple(foreign_key_error)!r}"
+                        )
                 finally:
                     check.close()
 
