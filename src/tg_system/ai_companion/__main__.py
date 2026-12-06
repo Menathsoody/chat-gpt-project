@@ -65,7 +65,6 @@ async def _close_resources(
 
 
 async def _run() -> None:
-    parent_guard_task = start_supervisor_parent_guard()
     loop = asyncio.get_running_loop()
     current_task = asyncio.current_task()
     if current_task is not None:
@@ -82,6 +81,7 @@ async def _run() -> None:
     runtime: LlamaServerRuntime | None = None
     service: CompanionService | None = None
     activity = ActivityTracker(database, "companion")
+    parent_guard_task = start_supervisor_parent_guard()
     try:
         await database.open()
         if settings.companion_server_mode == "managed":
