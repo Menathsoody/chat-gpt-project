@@ -12,6 +12,44 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
+_SERVER_ENV_ALLOWLIST = frozenset({
+    "ALL_PROXY",
+    "CUDA_HOME",
+    "CUDA_PATH",
+    "DYLD_LIBRARY_PATH",
+    "HOME",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "LANG",
+    "LANGUAGE",
+    "LD_LIBRARY_PATH",
+    "NO_PROXY",
+    "PATH",
+    "PROGRAMDATA",
+    "PUBLIC",
+    "SSL_CERT_DIR",
+    "SSL_CERT_FILE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "USERPROFILE",
+    "WINDIR",
+})
+
+_SERVER_ENV_ALLOW_PREFIXES = (
+    "CUDA_",
+    "GGML_",
+    "HIP_",
+    "HSA_",
+    "KMP_",
+    "LC_",
+    "NVIDIA_",
+    "OMP_",
+    "ROCR_",
+    "VK_",
+)
+
 
 class LlamaServerRuntimeError(RuntimeError):
     """Raised when the managed llama.cpp server cannot be started or stopped."""
@@ -83,11 +121,16 @@ class LlamaServerRuntime:
 
     def _build_environment(self) -> dict[str, str]:
         """Pass authentication through the documented environment interface, not argv."""
-        environment = os.environ.copy()
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if (
+                key.upper() in _SERVER_ENV_ALLOWLIST
+                or key.upper().startswith(_SERVER_ENV_ALLOW_PREFIXES)
+            )
+        }
         if self.api_key:
             environment["LLAMA_API_KEY"] = self.api_key
-        else:
-            environment.pop("LLAMA_API_KEY", None)
         return environment
 
     async def start(self) -> None:
