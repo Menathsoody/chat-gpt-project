@@ -51,7 +51,7 @@ class CaptchaService:
                    (s.task_status = 'waiting' AND s.next_task_at <= ?)
                    OR
                    (s.task_status = 'active' AND s.task_message_id IS NULL
-                    AND s.task_expires_at > ?)
+                    AND s.task_expires_at > ? AND s.next_task_at <= ?)
                )
                  AND NOT EXISTS (
                    SELECT 1 FROM user_blocks AS b
@@ -60,7 +60,7 @@ class CaptchaService:
                      AND (b.expires_at IS NULL OR b.expires_at > ?)
                  )
                ORDER BY COALESCE(s.task_expires_at, s.next_task_at) LIMIT ?""",
-            (now, now, now, limit),
+            (now, now, now, now, limit),
         )
         return [int(row["telegram_id"]) for row in rows]
 
@@ -78,13 +78,14 @@ class CaptchaService:
                      ON w.telegram_id = s.telegram_id AND w.bot_name = 'captcha'
                    WHERE s.telegram_id = ? AND s.task_status = 'active'
                      AND s.task_message_id IS NULL AND s.task_expires_at > ?
+                     AND s.next_task_at <= ?
                      AND NOT EXISTS (
                        SELECT 1 FROM user_blocks AS b
                        WHERE b.telegram_id = s.telegram_id
                          AND (b.bot_name IS NULL OR b.bot_name = 'captcha')
                          AND (b.expires_at IS NULL OR b.expires_at > ?)
                      )""",
-                (telegram_id, now_text, now_text),
+                (telegram_id, now_text, now_text, now_text),
             )
             pending = await cursor.fetchone()
             await cursor.close()
@@ -262,12 +263,11 @@ class CaptchaService:
     async def defer_failed_delivery(
         self, telegram_id: int, *, challenge_number: int, task_expires_at: str
     ) -> None:
-        """Retry only the exact challenge whose Telegram delivery failed."""
+        """Delay retry of the exact challenge without invalidating possible delivery."""
         now = self._now()
         await self._database.execute(
-            """UPDATE captcha_state SET task_status = 'waiting', next_task_at = ?,
-               challenge_number = NULL, task_expires_at = NULL, task_message_id = NULL,
-               updated_at = ? WHERE telegram_id = ? AND task_status = 'active'
+            """UPDATE captcha_state SET next_task_at = ?, updated_at = ?
+               WHERE telegram_id = ? AND task_status = 'active'
                  AND challenge_number = ? AND task_expires_at = ?
                  AND task_message_id IS NULL""",
             (
