@@ -7,6 +7,7 @@ from aiogram import Bot, Dispatcher
 
 from tg_system.anonymous_bot.handlers import build_router
 from tg_system.anonymous_bot.service import AnonymousService
+from tg_system.core.activity import ActivityTracker
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
@@ -21,14 +22,16 @@ async def _run() -> None:
     database = Database(settings.database_path, settings.sqlite_busy_timeout_ms)
     await database.open()
     bot = Bot(token=settings.anonymous_bot_token)
+    activity = ActivityTracker(database, "anonymous")
     dispatcher = Dispatcher()
-    dispatcher.include_router(build_router(database, AnonymousService(database)))
+    dispatcher.include_router(build_router(database, AnonymousService(database), activity))
     try:
         await dispatcher.start_polling(
             bot,
             allowed_updates=dispatcher.resolve_used_update_types(),
         )
     finally:
+        await activity.close()
         await bot.session.close()
         await database.close()
 
