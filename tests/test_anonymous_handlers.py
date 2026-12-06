@@ -93,7 +93,7 @@ async def test_anonymous_send_retries_explicit_telegram_rate_limit(monkeypatch) 
     bot = RetryBot()
 
     sent = await _send_message_with_rate_limit_retry(
-        bot, 456, "hello", reply_to_message_id=None, pacer=_SendPacer(0)
+        bot, 456, "hello", reply_to_message_id=None, pacer=_SendPacer(0, 0)
     )
 
     assert bot.calls == 2
@@ -112,7 +112,7 @@ async def test_anonymous_send_does_not_retry_ambiguous_failures() -> None:
     bot = FailingBot()
     with pytest.raises(RuntimeError, match="ambiguous"):
         await _send_message_with_rate_limit_retry(
-            bot, 456, "hello", None, _SendPacer(0)
+            bot, 456, "hello", None, _SendPacer(0, 0)
         )
 
     assert bot.calls == 1
@@ -139,7 +139,7 @@ async def test_anonymous_send_and_mapping_finish_before_handler_cancellation() -
             22,
             "hello",
             None,
-            _SendPacer(0),
+            _SendPacer(0, 0),
         )
     )
     await asyncio.wait_for(started.wait(), timeout=1)
