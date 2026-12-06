@@ -64,16 +64,15 @@ class ActivityTracker:
 
     async def close(self) -> None:
         """Close sessions touched by this process; crash sessions remain measurable."""
-        now = datetime.now(UTC).isoformat()
         async with self._lock:
             if self._last_persisted:
                 ids = tuple(self._last_persisted)
                 placeholders = ",".join("?" for _ in ids)
                 await self._database.execute(
                     f"""UPDATE bot_activity
-                        SET ended_at = ?, last_seen_at = ?
+                        SET ended_at = COALESCE(last_seen_at, started_at)
                         WHERE bot_name = ? AND ended_at IS NULL
                           AND telegram_id IN ({placeholders})""",
-                    (now, now, self._bot_name, *ids),
+                    (self._bot_name, *ids),
                 )
             self._last_persisted.clear()
