@@ -186,3 +186,21 @@ def test_restore_rejects_backup_with_foreign_key_violations(tmp_path) -> None:
 
     with sqlite3.connect(database) as current:
         assert current.execute("SELECT telegram_id FROM users").fetchone()[0] == 222
+
+
+
+def test_restore_refuses_while_admin_bot_holds_its_lock(tmp_path) -> None:
+    backup = tmp_path / "backup.sqlite3"
+    database = tmp_path / "live.sqlite3"
+    _create_valid_database(backup, user_id=111)
+    _create_valid_database(database, user_id=222)
+    lock = BotInstanceLock(database, "admin")
+    assert lock.try_acquire()
+    try:
+        with pytest.raises(RuntimeError, match="bot 'admin' is running"):
+            restore_database(backup, database)
+    finally:
+        lock.release()
+
+    with sqlite3.connect(database) as current:
+        assert current.execute("SELECT telegram_id FROM users").fetchone()[0] == 222
