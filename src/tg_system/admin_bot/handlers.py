@@ -82,11 +82,12 @@ async def process_status_lines(database: Database) -> list[str]:
             else:
                 state = "последнее событие — авария; восстановление проверяет Supervisor"
 
+        started_at = row["started_at"] if row is not None else None
+        crashed_at = row["crashed_at"] if row is not None else None
         lines.append(
             f"• {name}: {state}; PID: —; "
-            f"запуск: {row['started_at'] if row is not None else '—' or '—'}; "
-            f"последняя авария: "
-            f"{row['crashed_at'] if row is not None else '—' or 'не было'}"
+            f"запуск: {started_at or '—'}; "
+            f"последняя авария: {crashed_at or 'не было'}"
         )
     return lines
 
