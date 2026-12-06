@@ -66,7 +66,9 @@ class ActivityTracker:
                     )
                 else:
                     await connection.execute(
-                        "UPDATE bot_activity SET last_seen_at = ? WHERE id = ?",
+                        """UPDATE bot_activity
+                           SET last_seen_at = MAX(COALESCE(last_seen_at, started_at), ?)
+                           WHERE id = ?""",
                         (stamp, int(row["id"])),
                     )
             self._last_persisted[telegram_id] = now
@@ -80,7 +82,7 @@ class ActivityTracker:
             raise RuntimeError("Database must be open before recovering activity sessions")
         changed = await self._database.execute(
             """UPDATE bot_activity
-               SET ended_at = COALESCE(last_seen_at, started_at)
+               SET ended_at = MAX(COALESCE(last_seen_at, started_at), started_at)
                WHERE bot_name = ? AND ended_at IS NULL""",
             (self._bot_name,),
         )
