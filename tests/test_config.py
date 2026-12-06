@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from tg_system.core.config import Settings
+from tg_system.core.config import Settings, get_settings
 
 
 def test_empty_tokens_are_treated_as_unset():
@@ -64,3 +64,19 @@ def test_managed_companion_requires_supervisor_timeout_margin():
             companion_server_shutdown_timeout_seconds=15,
             supervisor_stop_timeout_seconds=16,
         )
+
+
+
+def test_supervisor_child_does_not_reload_shared_dotenv(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text(
+        "TG_SYSTEM_COMPANION_BOT_TOKEN=secret-from-shared-dotenv\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TG_SYSTEM_DISABLE_DOTENV", "1")
+    monkeypatch.delenv("TG_SYSTEM_COMPANION_BOT_TOKEN", raising=False)
+    get_settings.cache_clear()
+    try:
+        assert get_settings().companion_bot_token is None
+    finally:
+        get_settings.cache_clear()
