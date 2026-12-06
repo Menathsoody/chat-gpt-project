@@ -37,6 +37,9 @@ class _FakeActivity:
     def __init__(self, *_args, **_kwargs):
         self.closed = False
 
+    async def recover_stale_sessions(self):
+        return 0
+
     async def close(self):
         self.closed = True
 
