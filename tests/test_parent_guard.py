@@ -92,15 +92,22 @@ async def test_parent_exit_cancels_complete_bot_lifecycle(monkeypatch):
         classmethod(lambda cls: ImmediateExitGuard()),
     )
 
+    cleaned_up = False
+
     async def bot_lifecycle():
+        nonlocal cleaned_up
         watcher = start_supervisor_parent_guard()
         try:
             await asyncio.Event().wait()
         finally:
             await stop_supervisor_parent_guard(watcher)
+            cleaned_up = True
 
+    lifecycle_task = asyncio.create_task(bot_lifecycle())
     with pytest.raises(asyncio.CancelledError):
-        await asyncio.wait_for(bot_lifecycle(), timeout=1)
+        await asyncio.wait_for(lifecycle_task, timeout=1)
+
+    assert cleaned_up
 
 
 @pytest.mark.asyncio
