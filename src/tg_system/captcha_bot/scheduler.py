@@ -41,12 +41,6 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                         telegram_id,
                         f"CAPTCHA-задание: напиши число {number}. На ответ есть 30 минут.",
                     )
-                    await service.set_task_message_id(
-                        telegram_id,
-                        sent.message_id,
-                        challenge_number=number,
-                        task_expires_at=expires_at,
-                    )
                 except Exception:
                     await service.defer_failed_delivery(
                         telegram_id,
@@ -55,6 +49,32 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                     )
                     logger.exception(
                         "Could not send CAPTCHA challenge to user %s", telegram_id
+                    )
+                    continue
+
+                try:
+                    saved = await service.set_task_message_id(
+                        telegram_id,
+                        sent.message_id,
+                        challenge_number=number,
+                        task_expires_at=expires_at,
+                    )
+                except Exception:
+                    # Telegram accepted the message. Do not invalidate the challenge:
+                    # retrying the same number is safer than silently replacing it.
+                    logger.exception(
+                        "Challenge %s for user %s was sent but its message ID "
+                        "could not be persisted; delivery may be repeated",
+                        number,
+                        telegram_id,
+                    )
+                    continue
+
+                if not saved:
+                    logger.warning(
+                        "Challenge %s for user %s was sent but is no longer pending",
+                        number,
+                        telegram_id,
                     )
         except asyncio.CancelledError:
             raise
