@@ -8,14 +8,18 @@ import logging
 import os
 import sqlite3
 import tempfile
+from collections.abc import Iterator
 from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from tg_system.core.config import get_settings
 from tg_system.core.bot_lock import BotInstanceLock
+from tg_system.core.config import get_settings
 from tg_system.core.database import _MIGRATIONS
-from tg_system.supervisor.lock import SupervisorAlreadyRunningError, SupervisorInstanceLock
+from tg_system.supervisor.lock import (
+    SupervisorAlreadyRunningError,
+    SupervisorInstanceLock,
+)
 
 logger = logging.getLogger(__name__)
 _LATEST_SCHEMA_VERSION = _MIGRATIONS[-1][0]
@@ -107,7 +111,7 @@ def _verify_database(connection: sqlite3.Connection, *, label: str) -> None:
 
 
 @contextmanager
-def _exclusive_process_locks(database_path: Path):
+def _exclusive_process_locks(database_path: Path) -> Iterator[None]:
     """Prevent the Supervisor and supported bots from starting during restore."""
     with ExitStack() as held:
         supervisor_lock = SupervisorInstanceLock(database_path)
@@ -128,6 +132,7 @@ def _exclusive_process_locks(database_path: Path):
                 )
             held.callback(bot_lock.release)
         yield
+
 
 def _copy_database(source: sqlite3.Connection, destination: Path) -> None:
     target = sqlite3.connect(destination)
@@ -161,7 +166,7 @@ def restore_database(backup_path: Path, database_path: Path) -> Path | None:
         os.close(fd)
         temporary = Path(temporary_name)
         safety_copy: Path | None = None
-    
+
         try:
             with closing(_connect_readonly(backup_path)) as source:
                 _verify_database(source, label="Backup")
