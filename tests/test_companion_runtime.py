@@ -1,0 +1,56 @@
+"""Tests for safe llama.cpp server command construction."""
+
+from pathlib import Path
+
+import pytest
+
+from tg_system.ai_companion.runtime import LlamaServerRuntime, LlamaServerRuntimeError
+
+
+def make_runtime(model_path: Path | None, executable: str) -> LlamaServerRuntime:
+    return LlamaServerRuntime(
+        executable=executable,
+        model_path=model_path,
+        host="127.0.0.1",
+        port=8080,
+        context_size=4096,
+        gpu_layers=-1,
+        threads=6,
+        batch_size=512,
+        startup_timeout=5,
+        shutdown_timeout=2,
+        api_key="test-key",
+    )
+
+
+def test_build_command_passes_model_and_hardware_options_as_arguments(tmp_path):
+    model = tmp_path / "model file.gguf"
+    model.write_bytes(b"test")
+    executable = tmp_path / "llama-server"
+    executable.write_text("", encoding="utf-8")
+
+    command = make_runtime(model, str(executable)).build_command()
+
+    assert command[0] == str(executable.resolve())
+    assert command[command.index("--model") + 1] == str(model.resolve())
+    assert command[command.index("--n-gpu-layers") + 1] == "-1"
+    assert command[command.index("--threads") + 1] == "6"
+    assert command[command.index("--ctx-size") + 1] == "4096"
+    assert command[command.index("--api-key") + 1] == "test-key"
+
+
+def test_managed_mode_requires_existing_model(tmp_path):
+    with pytest.raises(LlamaServerRuntimeError, match="does not exist"):
+        make_runtime(tmp_path / "missing.gguf", "llama-server").build_command()
+
+
+def test_managed_mode_requires_model_path():
+    with pytest.raises(LlamaServerRuntimeError, match="MODEL_PATH is required"):
+        make_runtime(None, "llama-server").build_command()
+
+
+def test_managed_mode_rejects_missing_executable(tmp_path):
+    model = tmp_path / "model.gguf"
+    model.write_bytes(b"test")
+    with pytest.raises(LlamaServerRuntimeError, match="executable was not found"):
+        make_runtime(model, str(tmp_path / "not-installed")).build_command()
