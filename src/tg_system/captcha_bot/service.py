@@ -99,6 +99,22 @@ class CaptchaService:
         next_at = self._iso(now + self._interval())
         async with self._database.transaction() as connection:
             cursor = await connection.execute(
+                """SELECT 1 FROM whitelist_entries AS w
+                   WHERE w.telegram_id = ? AND w.bot_name = 'captcha'
+                     AND NOT EXISTS (
+                       SELECT 1 FROM user_blocks AS b
+                       WHERE b.telegram_id = w.telegram_id
+                         AND (b.bot_name IS NULL OR b.bot_name = 'captcha')
+                         AND (b.expires_at IS NULL OR b.expires_at > ?)
+                     )""",
+                (telegram_id, self._iso(now)),
+            )
+            allowed = await cursor.fetchone() is not None
+            await cursor.close()
+            if not allowed:
+                return {"status": "forbidden"}
+
+            cursor = await connection.execute(
                 """SELECT challenge_number, task_expires_at, task_message_id
                    FROM captcha_state
                    WHERE telegram_id = ? AND task_status = 'active'""",
