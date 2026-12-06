@@ -51,20 +51,30 @@ def test_non_loopback_external_companion_requires_api_key():
 def test_non_loopback_external_companion_accepts_api_key():
     settings = Settings(
         _env_file=None,
-        companion_api_base_url="http://model-host:8080",
+        companion_api_base_url="https://model-host:8080",
         companion_api_key="local-secret",
     )
     assert settings.companion_api_key == "local-secret"
 
 
-def test_managed_companion_cannot_bind_public_interface_without_api_key():
-    with pytest.raises(ValidationError, match="API_KEY is required"):
+def test_managed_companion_cannot_bind_public_interface_even_with_api_key():
+    with pytest.raises(ValidationError, match="must bind to a loopback address"):
         Settings(
             _env_file=None,
             companion_server_mode="managed",
             companion_server_host="0.0.0.0",
             companion_server_port=8080,
             companion_api_base_url="http://0.0.0.0:8080",
+            companion_api_key="local-secret",
+        )
+
+
+def test_external_companion_rejects_plain_http_with_api_key():
+    with pytest.raises(ValidationError, match="HTTPS is required"):
+        Settings(
+            _env_file=None,
+            companion_api_base_url="http://model-host:8080",
+            companion_api_key="local-secret",
         )
 
 
