@@ -1,5 +1,7 @@
 """Tests for per-user Companion history and queue processing."""
 
+import asyncio
+
 import pytest
 
 from tg_system.ai_companion.service import CompanionService
@@ -78,3 +80,40 @@ async def test_companion_rejects_empty_and_oversized_input(database, tmp_path):
             await service.ask(10003, "x" * 4001)
     finally:
         await service.close()
+
+
+
+@pytest.mark.asyncio
+async def test_companion_rejects_request_waiting_on_user_lock_during_shutdown(
+    database, tmp_path
+):
+    prompt_path = tmp_path / "system.txt"
+    prompt_path.write_text("system", encoding="utf-8")
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class BlockingClient(FakeClient):
+        async def complete(self, messages, **kwargs):
+            entered.set()
+            await release.wait()
+            return await super().complete(messages, **kwargs)
+
+    service = CompanionService(
+        database, AccessService(database), BlockingClient(),
+        system_prompt_path=prompt_path, model="test-model", context_size=4096,
+        max_output_tokens=128, temperature=0.7, top_p=0.9,
+        queue_maxsize=2, history_scan_limit=10, worker_count=1,
+    )
+    await service.start()
+    first = asyncio.create_task(service.ask(10004, "first"))
+    await asyncio.wait_for(entered.wait(), timeout=1)
+    waiting = asyncio.create_task(service.ask(10004, "second"))
+    await asyncio.sleep(0)
+    closing = asyncio.create_task(service.close())
+    await asyncio.sleep(0)
+    release.set()
+
+    assert await asyncio.wait_for(first, timeout=1) == "reply to: first"
+    with pytest.raises(RuntimeError, match="not accepting requests"):
+        await asyncio.wait_for(waiting, timeout=1)
+    await asyncio.wait_for(closing, timeout=1)
