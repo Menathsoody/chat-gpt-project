@@ -35,15 +35,24 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                 challenge = await service.activate_due(telegram_id)
                 if challenge is None:
                     continue
-                number, _ = challenge
+                number, expires_at = challenge
                 try:
                     sent = await bot.send_message(
                         telegram_id,
                         f"CAPTCHA-задание: напиши число {number}. На ответ есть 30 минут.",
                     )
-                    await service.set_task_message_id(telegram_id, sent.message_id)
+                    await service.set_task_message_id(
+                        telegram_id,
+                        sent.message_id,
+                        challenge_number=number,
+                        task_expires_at=expires_at,
+                    )
                 except Exception:
-                    await service.defer_failed_delivery(telegram_id)
+                    await service.defer_failed_delivery(
+                        telegram_id,
+                        challenge_number=number,
+                        task_expires_at=expires_at,
+                    )
                     logger.exception(
                         "Could not send CAPTCHA challenge to user %s", telegram_id
                     )
