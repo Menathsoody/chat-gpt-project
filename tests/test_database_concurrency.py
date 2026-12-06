@@ -7,7 +7,7 @@ from tg_system.core.database import Database
 
 
 @pytest.mark.asyncio
-async def test_two_process_connections_can_initialize_same_file(tmp_path):
+async def test_two_connections_can_initialize_same_file(tmp_path):
     database_path = tmp_path / "shared.sqlite3"
     first = Database(database_path)
     second = Database(database_path)
