@@ -6,7 +6,6 @@ from uuid import uuid4
 from tg_system.core.database import Database
 from tg_system.supervisor.registry import ProcessDefinition
 
-
 _ALLOWED_ACTIONS = {"start", "stop", "restart"}
 
 
