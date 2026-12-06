@@ -26,6 +26,7 @@ class BotInstanceLock:
         ):
             raise ValueError("Bot name contains unsupported characters")
         resolved_database = database_path.expanduser().resolve()
+        self.bot_name = bot_name
         self.path = resolved_database.with_name(
             f"{resolved_database.name}.{bot_name}.bot.lock"
         )
@@ -70,7 +71,7 @@ class BotInstanceLock:
         while not self.try_acquire():
             if not wait:
                 raise BotAlreadyRunningError(
-                    f"Another {self.path.name.split('.')[-3]} bot instance "
+                    f"Another {self.bot_name} bot instance "
                     "already holds the lock"
                 )
             await asyncio.sleep(poll_interval)
