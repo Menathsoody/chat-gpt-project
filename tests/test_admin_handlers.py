@@ -3,10 +3,11 @@
 import pytest
 
 from tg_system.admin_bot.handlers import process_status_lines
+from tg_system.core.bot_lock import BotInstanceLock
 
 
 @pytest.mark.asyncio
-async def test_process_status_uses_latest_events_without_loading_history(database):
+async def test_process_status_uses_live_lock_and_bounded_latest_event_history(database):
     for index in range(25):
         await database.execute(
             """INSERT INTO process_events
@@ -30,17 +31,51 @@ async def test_process_status_uses_latest_events_without_loading_history(databas
            VALUES ('companion', 'restarted', 8765, '2026-12-06T11:01:00+00:00')"""
     )
 
-    lines = await process_status_lines(database)
+    lock = BotInstanceLock(database.path, "companion")
+    assert lock.try_acquire()
+    try:
+        lines = await process_status_lines(database)
+    finally:
+        lock.release()
 
     assert lines[1] == (
-        "• companion: работает (по последнему событию); PID: 8765; "
+        "• companion: работает (блокировка активна); PID: —; "
         "запуск: 2026-12-06T11:01:00+00:00; "
         "последняя авария: 2026-12-06T11:00:00+00:00"
     )
     assert lines[2:] == [
-        "• anonymous: ещё не запускался",
-        "• captcha: ещё не запускался",
+        "• anonymous: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
+        "• captcha: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
     ]
+
+
+@pytest.mark.asyncio
+async def test_stale_start_event_is_not_reported_as_running(database):
+    await database.execute(
+        """INSERT INTO process_events
+           (process_name, event_type, pid, occurred_at)
+           VALUES ('captcha', 'started', 1234, '2026-12-06T10:00:00+00:00')"""
+    )
+
+    lines = await process_status_lines(database)
+
+    assert lines[3].startswith(
+        "• captcha: не работает (блокировка свободна; событие запуска устарело); PID: —;"
+    )
+
+
+@pytest.mark.asyncio
+async def test_manually_started_bot_is_visible_without_supervisor_event(database):
+    lock = BotInstanceLock(database.path, "anonymous")
+    assert lock.try_acquire()
+    try:
+        lines = await process_status_lines(database)
+    finally:
+        lock.release()
+
+    assert lines[2].startswith(
+        "• anonymous: работает (блокировка активна); PID: —;"
+    )
 
 
 @pytest.mark.asyncio
