@@ -135,3 +135,26 @@ async def test_transaction_rolls_back_when_commit_fails(database):
     assert not database._connection.in_transaction
     row = await database.fetch_one("SELECT id FROM deferred_children WHERE id = 1")
     assert row is None
+
+
+
+@pytest.mark.asyncio
+async def test_execute_rolls_back_when_statement_execution_fails(database):
+    await database.execute(
+        """INSERT INTO users (telegram_id, created_at, updated_at)
+        VALUES (?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')""",
+        (246810,),
+    )
+
+    with pytest.raises(sqlite3.IntegrityError):
+        await database.execute(
+            """INSERT INTO users (telegram_id, created_at, updated_at)
+            VALUES (?, '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')""",
+            (246810,),
+        )
+
+    assert not database._connection.in_transaction
+    row = await database.fetch_one(
+        "SELECT created_at FROM users WHERE telegram_id = ?", (246810,)
+    )
+    assert row["created_at"] == "2026-01-01T00:00:00Z"
