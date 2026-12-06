@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import math
 import os
 import sys
 import time
@@ -93,6 +94,36 @@ class _ManagedProcess:
     last_error: str | None = None
     restart_times: deque[float] = field(default_factory=deque)
     expected_stop: bool = False
+    descendants: dict[int, float] = field(default_factory=dict)
+
+
+def _terminate_tracked_descendants(descendants: dict[int, float]) -> None:
+    """Terminate only previously observed child PIDs whose creation time still matches."""
+    active: list[psutil.Process] = []
+    for pid, expected_create_time in descendants.items():
+        try:
+            process = psutil.Process(pid)
+            if math.isclose(
+                process.create_time(), expected_create_time, rel_tol=0.0, abs_tol=0.01
+            ):
+                active.append(process)
+        except psutil.Error:
+            continue
+
+    for process in active:
+        try:
+            process.terminate()
+        except psutil.Error:
+            continue
+
+    _gone, alive = psutil.wait_procs(active, timeout=1.0)
+    for process in alive:
+        try:
+            process.kill()
+        except psutil.Error:
+            continue
+    if alive:
+        psutil.wait_procs(alive, timeout=1.0)
 
 
 class ProcessManager:
@@ -169,8 +200,10 @@ class ProcessManager:
         if process is None or process.returncode is not None:
             item.process = None
             item.state = "stopped"
+            await self._terminate_descendants(item)
             return self._snapshot(item)
 
+        self._capture_descendants(item)
         item.expected_stop = True
         item.state = "stopped"
         try:
@@ -197,10 +230,12 @@ class ProcessManager:
             try:
                 await asyncio.shield(process.wait())
             finally:
+                await asyncio.shield(self._terminate_descendants(item))
                 item.process = None
                 item.expected_stop = False
                 item.state = "stopped"
             raise
+        await self._terminate_descendants(item)
         item.process = None
         item.expected_stop = False
         await self._record_event(item.definition.name, "stopped", process.pid, None)
@@ -243,9 +278,13 @@ class ProcessManager:
             should_restart = False
             async with self._lock:
                 process = item.process
-                if process is None or process.returncode is None:
+                if process is None:
+                    continue
+                if process.returncode is None:
+                    self._capture_descendants(item)
                     continue
                 item.process = None
+                await self._terminate_descendants(item)
                 if item.expected_stop or self._closing:
                     item.state = "stopped"
                     continue
@@ -357,11 +396,33 @@ class ProcessManager:
         environment["TG_SYSTEM_SUPERVISOR_CREATE_TIME"] = repr(parent.create_time())
         return environment
 
+    def _capture_descendants(self, item: _ManagedProcess) -> None:
+        """Remember descendant process identities while their bot parent is alive."""
+        process = item.process
+        if process is None or process.returncode is not None:
+            return
+        try:
+            children = psutil.Process(process.pid).children(recursive=True)
+        except psutil.Error:
+            return
+        for child in children:
+            try:
+                item.descendants[child.pid] = child.create_time()
+            except psutil.Error:
+                continue
+
+    async def _terminate_descendants(self, item: _ManagedProcess) -> None:
+        descendants = item.descendants
+        item.descendants = {}
+        if descendants:
+            await asyncio.to_thread(_terminate_tracked_descendants, descendants)
+
     async def _spawn(self, item: _ManagedProcess, *, is_restart: bool) -> None:
         process = item.process
         if process is not None and process.returncode is None:
             return
 
+        item.descendants.clear()
         definition = item.definition
         argv = [sys.executable, "-m", definition.module, *definition.args]
         child = await asyncio.create_subprocess_exec(
