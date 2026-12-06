@@ -159,6 +159,8 @@ def choose_item(state: dict[str, Any], choice: int, rng: random.Random | None = 
         raise ValueError("Сейчас нет выбора предмета.")
     if choice not in (1, 2):
         raise ValueError("Выбери 1 или 2.")
+    if len(state["player"]["items"]) >= 4:
+        raise ValueError("Инвентарь уже заполнен.")
     item = state["item_choices"][choice - 1]
     state["player"]["items"].append(item)
     state["item_choices"] = None
