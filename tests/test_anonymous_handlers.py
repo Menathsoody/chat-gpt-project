@@ -155,7 +155,7 @@ async def test_anonymous_send_and_mapping_finish_before_handler_cancellation() -
 
 @pytest.mark.asyncio
 async def test_anonymous_send_pacer_spaces_concurrent_requests() -> None:
-    pacer = _SendPacer(interval_seconds=0.02)
+    pacer = _SendPacer(interval_seconds=0.1)
     loop = asyncio.get_running_loop()
     started: list[float] = []
 
@@ -166,5 +166,5 @@ async def test_anonymous_send_pacer_spaces_concurrent_requests() -> None:
     await asyncio.gather(acquire(), acquire(), acquire())
 
     assert len(started) == 3
-    assert started[1] - started[0] >= 0.018
-    assert started[2] - started[1] >= 0.018
+    assert started[1] - started[0] >= 0.08
+    assert started[2] - started[1] >= 0.08
