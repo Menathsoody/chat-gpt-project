@@ -3,8 +3,8 @@
 import pytest
 
 from tg_system.admin_bot.handlers import (
-    _parse_anonymous_log_limit,
     _load_scores_page,
+    _parse_anonymous_log_limit,
     _parse_page_number,
     _parse_telegram_id,
     process_status_lines,
@@ -118,16 +118,16 @@ def test_admin_numeric_parsers_accept_ascii_digits_and_reject_unicode_digits():
 
 
 def test_scores_page_parser_accepts_only_positive_ascii_page_numbers():
-    assert _parse_scores_page(None) == 1
-    assert _parse_scores_page("") == 1
-    assert _parse_scores_page("1") == 1
-    assert _parse_scores_page("25") == 25
-    assert _parse_scores_page("0") is None
-    assert _parse_scores_page("-1") is None
-    assert _parse_scores_page("1.5") is None
-    assert _parse_scores_page("²") is None
-    assert _parse_scores_page("１２") is None
-    assert _parse_scores_page("9223372036854775808") is None
+    assert _parse_page_number(None) == 1
+    assert _parse_page_number("") == 1
+    assert _parse_page_number("1") == 1
+    assert _parse_page_number("25") == 25
+    assert _parse_page_number("0") is None
+    assert _parse_page_number("-1") is None
+    assert _parse_page_number("1.5") is None
+    assert _parse_page_number("²") is None
+    assert _parse_page_number("１２") is None
+    assert _parse_page_number("9223372036854775808") is None
 
 
 @pytest.mark.asyncio
