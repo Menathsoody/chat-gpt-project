@@ -6,7 +6,7 @@
 
 ## Текущее состояние
 
-Созданы общая конфигурация, логирование, SQLite-слой с миграциями, Process Supervisor, начальная реализация Admin Bot, CAPTCHA Challenge Bot и Anonymous Bot. AI Companion пока не реализован.
+Созданы общая конфигурация, логирование, SQLite-слой с миграциями, Process Supervisor, Admin Bot, CAPTCHA Challenge Bot, Anonymous Bot и базовая реализация AI Companion.
 
 ## Установка
 
@@ -58,7 +58,7 @@ Run it from the project root after installing the package:
 python -m tg_system.supervisor
 ```
 
-Admin, Anonymous and CAPTCHA bot entry points are now present. AI Companion remains a later implementation stage; do not start a process whose application module is not yet implemented.
+Admin, Anonymous and CAPTCHA bot entry points are now present. AI Companion has an independent entry point and is registered with Supervisor.
 
 Supervisor settings use the `TG_SYSTEM_SUPERVISOR_*` environment prefix. See `.env.example` for the available defaults.
 
@@ -116,3 +116,20 @@ python -m tg_system.anonymous_bot
 Владелец может просматривать административные записи (Telegram ID автора и текст) через Admin Bot: `/anonymous_logs [1..100]`. Между участниками автор остаётся анонимным. На этом этапе поддерживаются текстовые сообщения; медиа и вложения не пересылаются.
 
 Supervisor запускает процесс командой `/startbot anonymous`, если задан `TG_SYSTEM_ANONYMOUS_BOT_TOKEN`.
+
+
+## AI Companion
+
+AI Companion is an independent asynchronous Telegram process:
+
+```bash
+python -m tg_system.ai_companion
+```
+
+It accepts private text messages, applies the shared Companion block rules, and keeps a separate, permanent SQLite transcript for each Telegram user. The system prompt is loaded from `config/companion_system_prompt.txt` on every generation, so editing that file affects existing conversations without a code change.
+
+The bot calls a separately running llama.cpp server. Configure `TG_SYSTEM_COMPANION_API_BASE_URL` (server root URL, without `/v1`), model alias, context size, output-token limit, generation parameters, timeout, queue capacity, and worker count in `.env`. The client uses llama.cpp `/apply-template` and `/tokenize` to fit the newest complete turns into the available prompt budget; the full database archive is never truncated. Automatic summarization and archive search are intentionally not implemented.
+
+Start llama.cpp server separately before starting Companion. The bot does not download, load, or launch a GGUF model inside its own process. Its API connection defaults to `http://127.0.0.1:8080`; use a different URL when the model server runs on another host. Keep an API key in the environment if the server is configured to require one.
+
+The initial system prompt is an editable neutral placeholder. Replace its text with the single character/personality prompt selected by the owner.
