@@ -97,9 +97,11 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
                 CHECK (task_status IN ('waiting', 'active')),
             challenge_number INTEGER,
             task_expires_at TEXT,
+            task_message_id INTEGER,
             updated_at TEXT NOT NULL,
             CHECK (
-                (task_status = 'waiting' AND challenge_number IS NULL AND task_expires_at IS NULL)
+                (task_status = 'waiting' AND challenge_number IS NULL AND task_expires_at IS NULL
+                    AND task_message_id IS NULL)
                 OR
                 (task_status = 'active' AND challenge_number BETWEEN 0 AND 99
                     AND task_expires_at IS NOT NULL)
