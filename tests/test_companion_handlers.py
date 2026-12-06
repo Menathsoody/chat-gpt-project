@@ -37,3 +37,9 @@ def test_split_telegram_text_rejects_non_positive_limit(limit: int) -> None:
 def test_telegram_text_length_counts_astral_characters_as_two_units() -> None:
     assert telegram_text_length("😀" * 2048) == 4096
     assert telegram_text_length("😀" * 2049) == 4098
+
+
+
+def test_split_telegram_text_rejects_limit_smaller_than_astral_code_point() -> None:
+    with pytest.raises(ValueError, match="too small"):
+        split_telegram_text("😀", limit=1)
