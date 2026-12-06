@@ -97,7 +97,7 @@ class _ManagedProcess:
     descendants: dict[int, float] = field(default_factory=dict)
 
 
-def _terminate_tracked_descendants(descendants: dict[int, float]) -> None:
+def _terminate_tracked_descendants(descendants: dict[int, float]) -> bool:
     """Terminate only previously observed child PIDs whose creation time still matches."""
     active: list[psutil.Process] = []
     for pid, expected_create_time in descendants.items():
@@ -129,6 +129,8 @@ def _terminate_tracked_descendants(descendants: dict[int, float]) -> None:
                 "Could not terminate tracked subprocesses: %s",
                 [process.pid for process in still_alive],
             )
+            return False
+    return True
 
 
 class ProcessManager:
@@ -195,9 +197,11 @@ class ProcessManager:
         """Start a process while the manager lock is held."""
         if item.process is not None and item.process.returncode is None:
             return self._snapshot(item)
-        if item.process is not None:
-            item.process = None
-            await self._terminate_descendants(item)
+        item.process = None
+        if not await self._terminate_descendants(item):
+            item.state = "failed"
+            item.last_error = "Could not terminate previous child processes"
+            return self._snapshot(item)
         item.restart_times.clear()
         await self._spawn(item, is_restart=False)
         return self._snapshot(item)
@@ -207,8 +211,11 @@ class ProcessManager:
         process = item.process
         if process is None or process.returncode is not None:
             item.process = None
-            item.state = "stopped"
-            await self._terminate_descendants(item)
+            cleaned = await self._terminate_descendants(item)
+            item.expected_stop = False
+            item.state = "stopped" if cleaned else "failed"
+            if not cleaned:
+                item.last_error = "Could not terminate previous child processes"
             return self._snapshot(item)
 
         self._capture_descendants(item)
@@ -238,14 +245,20 @@ class ProcessManager:
             try:
                 await asyncio.shield(process.wait())
             finally:
-                await asyncio.shield(self._terminate_descendants(item))
+                cleaned = await asyncio.shield(self._terminate_descendants(item))
                 item.process = None
                 item.expected_stop = False
-                item.state = "stopped"
+                item.state = "stopped" if cleaned else "failed"
+                if not cleaned:
+                    item.last_error = "Could not terminate previous child processes"
             raise
-        await self._terminate_descendants(item)
+        cleaned = await self._terminate_descendants(item)
         item.process = None
         item.expected_stop = False
+        if not cleaned:
+            item.state = "failed"
+            item.last_error = "Could not terminate previous child processes"
+            return self._snapshot(item)
         await self._record_event(item.definition.name, "stopped", process.pid, None)
         return self._snapshot(item)
 
@@ -288,12 +301,18 @@ class ProcessManager:
             async with self._lock:
                 process = item.process
                 if process is None:
+                    if item.descendants and not await self._terminate_descendants(item):
+                        item.state = "failed"
+                        item.last_error = "Could not terminate previous child processes"
                     continue
                 if process.returncode is None:
                     self._capture_descendants(item)
                     continue
                 item.process = None
-                await self._terminate_descendants(item)
+                if not await self._terminate_descendants(item):
+                    item.state = "failed"
+                    item.last_error = "Could not terminate previous child processes"
+                    continue
                 if item.expected_stop or self._closing:
                     item.state = "stopped"
                     continue
@@ -420,26 +439,31 @@ class ProcessManager:
             except psutil.Error:
                 continue
 
-    async def _terminate_descendants(self, item: _ManagedProcess) -> None:
+    async def _terminate_descendants(self, item: _ManagedProcess) -> bool:
         descendants = item.descendants
         if not descendants:
-            return
+            return True
         try:
-            await asyncio.to_thread(_terminate_tracked_descendants, descendants)
+            cleaned = await asyncio.to_thread(
+                _terminate_tracked_descendants, descendants
+            )
         except Exception:
             logger.exception(
                 "Could not clean tracked subprocesses for %s",
                 item.definition.name,
             )
-            return
-        item.descendants = {}
+            return False
+        if cleaned:
+            item.descendants = {}
+        return cleaned
 
     async def _spawn(self, item: _ManagedProcess, *, is_restart: bool) -> None:
         process = item.process
         if process is not None and process.returncode is None:
             return
 
-        item.descendants.clear()
+        if item.descendants:
+            raise RuntimeError("Cannot spawn while tracked subprocesses remain")
         definition = item.definition
         argv = [sys.executable, "-m", definition.module, *definition.args]
         child = await asyncio.create_subprocess_exec(
