@@ -172,6 +172,24 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         """CREATE INDEX idx_spam_events_received_at
             ON spam_events (received_at)""",
     )),
+
+    (9, (
+        """CREATE TABLE blackjack_invites (
+            telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
+            invited_by INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            accepted_at TEXT
+        )""",
+        """CREATE TABLE blackjack_sessions (
+            telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
+            state_json TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('active', 'finished')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""",
+        """CREATE INDEX idx_blackjack_sessions_status
+            ON blackjack_sessions (status, updated_at)""",
+    )),
 )
 
  
