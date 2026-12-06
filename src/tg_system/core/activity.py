@@ -74,6 +74,19 @@ class ActivityTracker:
             while len(self._last_persisted) > _MAX_ACTIVITY_CACHE_ENTRIES:
                 self._last_persisted.popitem(last=False)
 
+    async def recover_stale_sessions(self) -> int:
+        """Close sessions left open by a previous process that crashed or was killed."""
+        if not self._database.is_open:
+            raise RuntimeError("Database must be open before recovering activity sessions")
+        changed = await self._database.execute(
+            """UPDATE bot_activity
+               SET ended_at = COALESCE(last_seen_at, started_at)
+               WHERE bot_name = ? AND ended_at IS NULL""",
+            (self._bot_name,),
+        )
+        self._last_persisted.clear()
+        return changed
+
     async def close(self) -> None:
         """Close all sessions for this bot; its process is protected by a singleton lock."""
         async with self._lock:
