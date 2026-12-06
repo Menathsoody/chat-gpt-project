@@ -10,13 +10,18 @@ from tg_system.core.activity import ActivityTracker
 from tg_system.core.database import Database
 
 
+def _is_private_user_message(message: Message) -> bool:
+    """CAPTCHA tasks are delivered to users in private chats only."""
+    return message.from_user is not None and message.chat.type == "private"
+
+
 def build_router(database: Database, service: CaptchaService, activity: ActivityTracker) -> Router:
     router = Router(name="captcha")
     access = AccessService(database)
 
     @router.message(CommandStart())
     async def start(message: Message) -> None:
-        if message.from_user is None:
+        if not _is_private_user_message(message):
             return
         if not await service.register(message.from_user.id):
             await message.answer("Доступ к боту не разрешён. Обратись к владельцу.")
@@ -29,7 +34,9 @@ def build_router(database: Database, service: CaptchaService, activity: Activity
 
     @router.message()
     async def handle_answer(message: Message) -> None:
-        if message.from_user is None or not await access.can_use(message.from_user.id, "captcha"):
+        if not _is_private_user_message(message):
+            return
+        if not await access.can_use(message.from_user.id, "captcha"):
             return
         await activity.touch(message.from_user.id)
         result = await service.answer(message.from_user.id, message.text or "")
