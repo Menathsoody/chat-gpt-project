@@ -400,7 +400,14 @@ async def test_failed_or_ambiguous_delivery_keeps_same_active_challenge(database
 @pytest.mark.asyncio
 async def test_failed_delivery_retries_same_challenge_after_delay(database):
     clock = Clock()
-    service = CaptchaService(database, randint=lambda low, high: 42, now=clock)
+    random_calls = 0
+
+    def choose_number(_low: int, _high: int) -> int:
+        nonlocal random_calls
+        random_calls += 1
+        return 42
+
+    service = CaptchaService(database, randint=choose_number, now=clock)
     await AccessService(database).add_to_whitelist(92929, ("captcha",))
     assert await service.register(92929)
     clock.advance(hours=5)
@@ -417,3 +424,4 @@ async def test_failed_delivery_retries_same_challenge_after_delay(database):
     clock.advance(minutes=1)
     assert await service.due_user_ids() == [92929]
     assert await service.activate_due(92929) == challenge
+    assert random_calls == 2  # initial schedule and first activation only
