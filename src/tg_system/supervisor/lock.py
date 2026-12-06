@@ -20,7 +20,8 @@ class SupervisorInstanceLock:
     """
 
     def __init__(self, database_path: Path) -> None:
-        self.path = database_path.with_name(database_path.name + ".supervisor.lock")
+        resolved_database = database_path.expanduser().resolve()
+        self.path = resolved_database.with_name(resolved_database.name + ".supervisor.lock")
         self._file: BinaryIO | None = None
 
     def acquire(self) -> None:
