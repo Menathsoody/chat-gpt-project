@@ -71,6 +71,40 @@ async def test_non_whitelisted_user_cannot_register(database) -> None:
 
 
 @pytest.mark.asyncio
+async def test_answer_is_rejected_after_whitelist_revocation(database) -> None:
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: low, now=clock)
+    access = AccessService(database)
+    await access.add_to_whitelist(55555, ("captcha",))
+    assert await service.register(55555)
+    clock.advance(hours=5)
+    assert await service.activate_due(55555) is not None
+
+    assert await access.remove_from_whitelist(55555, "captcha")
+    result = await service.answer(55555, "0")
+
+    assert result["status"] == "forbidden"
+    assert await service.score(55555) == 0
+
+
+@pytest.mark.asyncio
+async def test_answer_is_rejected_while_user_is_blocked(database) -> None:
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: low, now=clock)
+    access = AccessService(database)
+    await access.add_to_whitelist(66666, ("captcha",))
+    assert await service.register(66666)
+    clock.advance(hours=5)
+    assert await service.activate_due(66666) is not None
+
+    await access.set_block(66666, "captcha", "test block")
+    result = await service.answer(66666, "0")
+
+    assert result["status"] == "forbidden"
+    assert await service.score(66666) == 0
+
+
+@pytest.mark.asyncio
 async def test_concurrent_correct_answers_award_exactly_one_point(database) -> None:
     clock = Clock()
     service = CaptchaService(database, randint=lambda low, high: low, now=clock)
