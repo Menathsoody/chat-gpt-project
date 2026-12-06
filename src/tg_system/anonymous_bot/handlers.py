@@ -7,12 +7,13 @@ from aiogram.filters import CommandStart
 from aiogram.types import Message
 
 from tg_system.anonymous_bot.service import AnonymousService
+from tg_system.core.activity import ActivityTracker
 from tg_system.core.database import Database
 
 logger = logging.getLogger(__name__)
 
 
-def build_router(database: Database, service: AnonymousService) -> Router:
+def build_router(database: Database, service: AnonymousService, activity: ActivityTracker) -> Router:
     router = Router(name="anonymous")
 
     @router.message(CommandStart())
@@ -22,6 +23,7 @@ def build_router(database: Database, service: AnonymousService) -> Router:
         if not await service.register(message.from_user.id):
             await message.answer("Доступ к анонимному обмену не разрешён. Обратись к владельцу.")
             return
+        await activity.touch(message.from_user.id)
         await message.answer(
             "Ты подключён к анонимному обмену сообщениями. Отправляй обычный текст — "
             "его получат остальные активные участники. Твой аккаунт им не показывается. "
@@ -43,6 +45,8 @@ def build_router(database: Database, service: AnonymousService) -> Router:
             reply_to_telegram_message_id=reply_id,
         )
         status = result["status"]
+        if status not in {"forbidden", "empty", "too_long", "unknown_reply", "rate_limited"}:
+            await activity.touch(message.from_user.id)
         if status == "forbidden":
             await message.answer(
                 "Нет доступа. Проверь, что ты запускал бота и добавлен в whitelist."
