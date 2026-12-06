@@ -103,12 +103,22 @@ def _terminate_tracked_descendants(descendants: dict[int, float]) -> bool:
     for pid, expected_create_time in descendants.items():
         try:
             process = psutil.Process(pid)
-            if math.isclose(
-                process.create_time(), expected_create_time, rel_tol=0.0, abs_tol=0.01
-            ):
-                active.append(process)
-        except psutil.Error:
+        except psutil.NoSuchProcess:
             continue
+        except psutil.Error:
+            logger.exception("Could not inspect tracked subprocess PID %s", pid)
+            return False
+        try:
+            created_at = process.create_time()
+        except psutil.NoSuchProcess:
+            continue
+        except psutil.Error:
+            logger.exception("Could not verify creation time for subprocess PID %s", pid)
+            return False
+        if math.isclose(
+            created_at, expected_create_time, rel_tol=0.0, abs_tol=0.01
+        ):
+            active.append(process)
 
     for process in active:
         try:
