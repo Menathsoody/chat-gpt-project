@@ -42,7 +42,6 @@ class _ManagedProcess:
     last_crash_at: str | None = None
     last_error: str | None = None
     restart_times: deque[float] = field(default_factory=deque)
-    monitor_task: asyncio.Task[None] | None = None
     expected_stop: bool = False
 
 
@@ -160,7 +159,6 @@ class ProcessManager:
         if self._closing:
             return
         try:
-            await self._commands.recover_inflight()
             await self._process_one_command()
         except Exception:
             logger.exception("Could not read or process a supervisor command")
@@ -207,6 +205,7 @@ class ProcessManager:
         if interval <= 0:
             raise ValueError("Monitor interval must be positive")
         try:
+            await self._commands.recover_inflight()
             while not self._closing:
                 await self.monitor_once()
                 await asyncio.sleep(interval)
