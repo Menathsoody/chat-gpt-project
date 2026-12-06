@@ -127,3 +127,27 @@ async def test_recover_stale_sessions_closes_previous_process_sessions_only(data
 
     await recovery.close()
     await anonymous.close()
+
+
+
+@pytest.mark.asyncio
+async def test_close_handles_clock_rollback_without_invalid_end_time(database) -> None:
+    tracker = ActivityTracker(database, "companion")
+    await tracker.touch(909)
+
+    await database.execute(
+        """UPDATE bot_activity
+           SET last_seen_at = '2000-01-01T00:00:00+00:00'
+           WHERE telegram_id = ? AND bot_name = ?""",
+        (909, "companion"),
+    )
+
+    await tracker.close()
+
+    row = await database.fetch_one(
+        """SELECT started_at, ended_at FROM bot_activity
+           WHERE telegram_id = ? AND bot_name = ?""",
+        (909, "companion"),
+    )
+    assert row is not None
+    assert row["ended_at"] == row["started_at"]
