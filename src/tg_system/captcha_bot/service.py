@@ -261,9 +261,16 @@ class CaptchaService:
         return expired
 
     async def defer_failed_delivery(
-        self, telegram_id: int, *, challenge_number: int, task_expires_at: str
+        self,
+        telegram_id: int,
+        *,
+        challenge_number: int,
+        task_expires_at: str,
+        retry_delay: timedelta = timedelta(minutes=1),
     ) -> None:
         """Delay retry of the exact challenge without invalidating possible delivery."""
+        if retry_delay <= timedelta(0):
+            raise ValueError("retry_delay must be positive")
         now = self._now()
         await self._database.execute(
             """UPDATE captcha_state SET next_task_at = ?, updated_at = ?
