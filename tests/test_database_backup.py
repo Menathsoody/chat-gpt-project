@@ -21,3 +21,21 @@ async def test_backup_is_created_and_integrity_checked(database, tmp_path) -> No
         ).fetchone()[0] == 123
     finally:
         connection.close()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_backups_use_independent_temporary_files(database, tmp_path) -> None:
+    import asyncio
+
+    destination = tmp_path / "backups" / "shared.sqlite3"
+    results = await asyncio.gather(
+        database.backup_to(destination),
+        database.backup_to(destination),
+    )
+
+    assert results == [destination.resolve(), destination.resolve()]
+    connection = sqlite3.connect(destination)
+    try:
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        connection.close()
