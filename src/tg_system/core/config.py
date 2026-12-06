@@ -76,8 +76,25 @@ class Settings(BaseSettings):
     @classmethod
     def validate_companion_url(cls, value: str) -> str:
         normalized = value.strip().rstrip("/")
-        if not normalized.startswith(("http://", "https://")):
-            raise ValueError("Companion API URL must use http:// or https://")
+        try:
+            parsed = urlsplit(normalized)
+            hostname = parsed.hostname
+            parsed.port
+        except ValueError as exc:
+            raise ValueError("Companion API URL is malformed") from exc
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or any(character.isspace() for character in normalized)
+        ):
+            raise ValueError(
+                "Companion API URL must be a valid http:// or https:// URL "
+                "without embedded credentials, query, or fragment"
+            )
         return normalized
 
     @model_validator(mode="after")
