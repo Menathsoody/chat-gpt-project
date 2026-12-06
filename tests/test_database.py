@@ -24,7 +24,8 @@ async def test_open_applies_initial_schema(database):
         "SELECT name FROM sqlite_master WHERE type = 'table'"
     )
     table_names = {row["name"] for row in rows}
-    assert {"users", "whitelist_entries", "user_blocks", "bot_activity",\n            "blackjack_invites", "blackjack_sessions"} <= table_names
+    assert {"users", "whitelist_entries", "user_blocks", "bot_activity",
+            "blackjack_invites", "blackjack_sessions"} <= table_names
 
 
 @pytest.mark.asyncio
