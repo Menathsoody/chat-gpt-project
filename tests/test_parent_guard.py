@@ -7,7 +7,8 @@ import pytest
 
 from tg_system.core.parent_guard import (
     SupervisorParentGuard,
-    run_polling_with_parent_guard,
+    start_supervisor_parent_guard,
+    stop_supervisor_parent_guard,
 )
 
 
@@ -42,7 +43,7 @@ def test_parent_guard_validates_exact_process_identity(monkeypatch):
 
     assert guard._parent_is_alive()
 
-    replaced = SupervisorParentGuard(pid=123, create_time=9999.0)
+    replaced = SupervisorParentGuard(pid=123, create_time=1234.6)
     assert not replaced._parent_is_alive()
 
 
@@ -62,11 +63,26 @@ def test_parent_guard_treats_missing_or_inaccessible_parent_as_dead(monkeypatch)
     assert not guard._parent_is_alive()
 
 
-@pytest.mark.asyncio
-async def test_parent_exit_cancels_polling_and_allows_normal_cleanup(monkeypatch):
-    class ImmediateExitGuard:
-        pid = 123
+def test_parent_guard_treats_zombie_parent_as_dead(monkeypatch):
+    class ZombieParent:
+        def create_time(self):
+            return 1234.5
 
+        def status(self):
+            return psutil.STATUS_ZOMBIE
+
+    monkeypatch.setattr(
+        "tg_system.core.parent_guard.psutil.Process",
+        lambda _pid: ZombieParent(),
+    )
+    guard = SupervisorParentGuard(pid=123, create_time=1234.5)
+
+    assert not guard._parent_is_alive()
+
+
+@pytest.mark.asyncio
+async def test_parent_exit_cancels_complete_bot_lifecycle(monkeypatch):
+    class ImmediateExitGuard:
         async def wait_for_parent_exit(self):
             return None
 
@@ -76,40 +92,24 @@ async def test_parent_exit_cancels_polling_and_allows_normal_cleanup(monkeypatch
         classmethod(lambda cls: ImmediateExitGuard()),
     )
 
-    class Dispatcher:
-        cancelled = False
+    async def bot_lifecycle():
+        watcher = start_supervisor_parent_guard()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await stop_supervisor_parent_guard(watcher)
 
-        async def start_polling(self, _bot, **_kwargs):
-            try:
-                await asyncio.Event().wait()
-            finally:
-                self.cancelled = True
-
-    dispatcher = Dispatcher()
-    await asyncio.wait_for(
-        run_polling_with_parent_guard(dispatcher, object(), allowed_updates=[]),
-        timeout=1,
-    )
-
-    assert dispatcher.cancelled
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(bot_lifecycle(), timeout=1)
 
 
 @pytest.mark.asyncio
-async def test_manual_launch_keeps_regular_polling(monkeypatch):
+async def test_manual_launch_does_not_create_parent_watcher(monkeypatch):
     monkeypatch.setattr(
         SupervisorParentGuard,
         "from_environment",
         classmethod(lambda cls: None),
     )
 
-    class Dispatcher:
-        called = False
-
-        async def start_polling(self, _bot, **kwargs):
-            self.called = True
-            assert kwargs == {"allowed_updates": []}
-
-    dispatcher = Dispatcher()
-    await run_polling_with_parent_guard(dispatcher, object(), allowed_updates=[])
-
-    assert dispatcher.called
+    assert start_supervisor_parent_guard() is None
+    await stop_supervisor_parent_guard(None)
