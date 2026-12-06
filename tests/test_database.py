@@ -1,11 +1,11 @@
 """Tests for database initialization and transaction behavior."""
 
-import aiosqlite
 import asyncio
 import os
 import sqlite3
 import stat
 
+import aiosqlite
 import pytest
 
 
