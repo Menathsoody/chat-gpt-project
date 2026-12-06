@@ -181,6 +181,8 @@ def use_item(
         raise ValueError("Такого предмета нет в инвентаре.")
     rng = rng or random.Random()
     item = items[item_index - 1]
+    if state.get("pending_dice") is not None and not (item == "dice" and dice_choice is not None):
+        raise ValueError("Сначала выбери одну из двух карт Костей командой /dice 1 или /dice 2.")
 
     if item == "syringe":
         state["player"]["health"] += 2
