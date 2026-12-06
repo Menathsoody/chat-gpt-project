@@ -59,7 +59,7 @@ python -m tg_system.supervisor
 
 Admin, Anonymous and CAPTCHA bot entry points are present. AI Companion has an independent entry point and is registered with Supervisor.
 
-Supervisor settings use the `TG_SYSTEM_SUPERVISOR_*` environment prefix. It holds an OS-level exclusive lock beside the configured SQLite file, preventing a second Supervisor from managing the same child set. The lock is released automatically if the process exits or crashes. The default child stop timeout is 20 seconds; Docker allows 90 seconds for the complete Supervisor shutdown. See `.env.example` for the available defaults.
+Supervisor settings use the `TG_SYSTEM_SUPERVISOR_*` environment prefix. It holds an OS-level exclusive lock beside the configured SQLite file, preventing a second Supervisor from managing the same child set. The lock is released automatically if the process exits or crashes. The default child stop timeout is 20 seconds; Docker allows 90 seconds for the complete Supervisor shutdown. See `.env.example` for the available defaults. Supervisor-launched bots also monitor the exact parent process identity (PID plus creation time). If Supervisor crashes unexpectedly, managed bots cancel their main lifecycle and run normal resource cleanup instead of remaining as orphaned pollers. Direct/manual bot launches are not tied to a Supervisor.
 
 
 ## Admin Bot
