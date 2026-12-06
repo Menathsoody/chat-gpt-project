@@ -118,7 +118,7 @@ def _verify_database(connection: sqlite3.Connection, *, label: str) -> None:
 
 @contextmanager
 def _exclusive_process_locks(database_path: Path) -> Iterator[None]:
-    """Prevent the Supervisor and supported bots from starting during restore."""
+    """Prevent the Supervisor and all application bots from starting during restore."""
     with ExitStack() as held:
         supervisor_lock = SupervisorInstanceLock(database_path)
         try:
