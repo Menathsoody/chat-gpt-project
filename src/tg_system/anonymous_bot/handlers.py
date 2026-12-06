@@ -45,7 +45,9 @@ def build_router(database: Database, service: AnonymousService) -> Router:
         )
         status = result["status"]
         if status == "forbidden":
-            await message.answer("Нет доступа. Проверь, что ты запускал бота и добавлен в whitelist.")
+            await message.answer(
+                "Нет доступа. Проверь, что ты запускал бота и добавлен в whitelist."
+            )
             return
         if status == "empty":
             await message.answer("Пустое сообщение отправить нельзя.")
@@ -60,7 +62,9 @@ def build_router(database: Database, service: AnonymousService) -> Router:
             )
             return
         if status == "rate_limited":
-            await message.answer(f"Подожди ещё {result['retry_after']} сек. перед следующим сообщением.")
+            await message.answer(
+                f"Подожди ещё {result['retry_after']} сек. перед следующим сообщением."
+            )
             return
 
         message_id = int(result["message_id"])
