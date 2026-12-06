@@ -71,7 +71,7 @@ class SupervisorCommandQueue:
         return await self._database.execute(
             """UPDATE supervisor_commands
                SET status = 'pending', processed_at = NULL,
-                   error = 'Recovered after supervisor restart'
+                   error = 'Recovered interrupted command'
                WHERE status = 'processing'"""
         )
 
