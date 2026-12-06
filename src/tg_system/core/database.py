@@ -203,14 +203,19 @@ class Database:
             return
 
         self._path.parent.mkdir(parents=True, exist_ok=True)
+        if self._path.is_symlink():
+            raise RuntimeError("SQLite database path must not be a symlink")
+        if self._path.exists() and not self._path.is_file():
+            raise RuntimeError("SQLite database path must be a regular file")
         if os.name != "nt":
+            flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
             try:
-                descriptor = os.open(
-                    self._path,
-                    os.O_CREAT | os.O_EXCL | os.O_RDWR,
-                    0o600,
-                )
+                descriptor = os.open(self._path, flags, 0o600)
             except FileExistsError:
+                if self._path.is_symlink() or not self._path.is_file():
+                    raise RuntimeError(
+                        "SQLite database path must be a regular, non-symlink file"
+                    )
                 os.chmod(self._path, 0o600)
             else:
                 os.close(descriptor)
