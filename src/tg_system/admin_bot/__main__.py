@@ -7,6 +7,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.types import BotCommand
 
 from tg_system.admin_bot.handlers import build_router
+from tg_system.core.bot_lock import BotAlreadyRunningError, BotInstanceLock
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
@@ -23,8 +24,10 @@ async def _run() -> None:
 
     configure_logging(settings.log_level)
     database = Database(settings.database_path, settings.sqlite_busy_timeout_ms)
+    instance_lock = BotInstanceLock(settings.database_path, "admin")
     bot: Bot | None = None
     try:
+        await instance_lock.acquire()
         await database.open()
         bot = Bot(token=settings.admin_bot_token)
         dispatcher = Dispatcher()
@@ -63,13 +66,18 @@ async def _run() -> None:
             if bot is not None:
                 await bot.session.close()
         finally:
-            if database.is_open:
-                await database.close()
+            try:
+                if database.is_open:
+                    await database.close()
+            finally:
+                instance_lock.release()
 
 
 def main() -> None:
     try:
         asyncio.run(_run())
+    except BotAlreadyRunningError as exc:
+        logging.getLogger(__name__).warning("%s", exc)
     except KeyboardInterrupt:
         logging.getLogger(__name__).info("Admin Bot stopped")
 
