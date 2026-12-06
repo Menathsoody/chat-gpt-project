@@ -44,7 +44,8 @@ async def _run() -> None:
             build_router(service, activity, settings.owner_telegram_id)
         )
         await bot.set_my_commands([
-            BotCommand(command="start", description="Принять приглашение"),
+            BotCommand(command="start", description="Открыть бота"),
+            BotCommand(command="join", description="Присоединиться к приглашённому лобби"),
             BotCommand(command="create_lobby", description="Создать игровое лобби для игрока"),
             BotCommand(command="play", description="Начать или продолжить игру"),
             BotCommand(command="hit", description="Взять карту"),
