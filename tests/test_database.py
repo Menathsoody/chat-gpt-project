@@ -1,6 +1,8 @@
 """Tests for database initialization and transaction behavior."""
 
 import asyncio
+import os
+import stat
 
 import pytest
 
@@ -69,3 +71,18 @@ async def test_database_operation_waiting_for_close_does_not_use_closed_connecti
     await close_task
     with pytest.raises(RuntimeError, match="Database is not open"):
         await fetch_task
+
+
+@pytest.mark.asyncio
+async def test_database_and_wal_files_are_owner_only_on_posix(database):
+    if os.name == "nt":
+        pytest.skip("POSIX permission bits are not portable to Windows")
+
+    candidates = [
+        database.path,
+        database.path.with_name(database.path.name + "-wal"),
+        database.path.with_name(database.path.name + "-shm"),
+    ]
+    for path in candidates:
+        if path.exists():
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600
