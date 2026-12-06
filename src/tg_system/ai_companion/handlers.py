@@ -32,8 +32,8 @@ def build_router(service: CompanionService, activity: ActivityTracker) -> Router
             await message.answer("Пока я принимаю только текстовые сообщения.")
             return
         try:
-            await activity.touch(message.from_user.id)
             answer = await service.ask(message.from_user.id, message.text)
+            await activity.touch(message.from_user.id)
         except PermissionError:
             await message.answer("Доступ к боту временно ограничен. Обратись к владельцу.")
         except QueueFullError:
