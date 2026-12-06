@@ -66,7 +66,7 @@ async def test_stale_start_event_is_not_reported_as_running(database):
 
     lines = await process_status_lines(database)
 
-    assert lines[4].startswith(
+    assert lines[3].startswith(
         "• captcha: не работает (блокировка свободна; событие запуска устарело); PID: —;"
     )
 
@@ -80,7 +80,7 @@ async def test_manually_started_bot_is_visible_without_supervisor_event(database
     finally:
         lock.release()
 
-    assert lines[3].startswith(
+    assert lines[2].startswith(
         "• anonymous: работает (блокировка активна); PID: —;"
     )
 
