@@ -1,6 +1,7 @@
 """Tests for CAPTCHA scheduler delivery failure handling."""
 
 import asyncio
+from datetime import timedelta
 
 import pytest
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
@@ -255,7 +256,7 @@ async def test_permanent_telegram_delivery_error_waits_until_challenge_expiry(
     with pytest.raises(asyncio.CancelledError):
         await run_scheduler(bot, service, interval=1)
 
-    assert service.retry_delays == [__import__("datetime").timedelta(minutes=30)]
+    assert service.retry_delays == [timedelta(minutes=30)]
 
 
 @pytest.mark.asyncio
@@ -278,4 +279,4 @@ async def test_telegram_retry_after_is_respected_for_captcha_delivery(
     with pytest.raises(asyncio.CancelledError):
         await run_scheduler(bot, service, interval=1)
 
-    assert service.retry_delays == [__import__("datetime").timedelta(seconds=17)]
+    assert service.retry_delays == [timedelta(seconds=17)]
