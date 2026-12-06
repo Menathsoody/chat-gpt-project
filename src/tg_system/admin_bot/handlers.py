@@ -16,7 +16,7 @@ from tg_system.core.bot_lock import BotInstanceLock
 from tg_system.core.database import Database
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 
-BOT_NAMES = ("blackjack", "companion", "anonymous", "captcha")
+BOT_NAMES = ("companion", "anonymous", "captcha", "blackjack")
 MAX_TELEGRAM_ID = 9_223_372_036_854_775_807
 SCORES_PAGE_SIZE = 50
 BLOCKS_PAGE_SIZE = 10
