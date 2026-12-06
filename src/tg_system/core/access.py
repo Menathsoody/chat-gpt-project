@@ -110,6 +110,19 @@ class AccessService:
             (telegram_id, bot_name),
         )
 
+    async def can_use(self, telegram_id: int, bot_name: str) -> bool:
+        """Check current block and, where required, whitelist state from SQLite."""
+        if await self.is_blocked(telegram_id, bot_name):
+            return False
+        if bot_name not in WHITELISTED_BOTS:
+            return True
+        row = await self._database.fetch_one(
+            """SELECT 1 FROM whitelist_entries
+               WHERE telegram_id = ? AND bot_name = ? LIMIT 1""",
+            (telegram_id, bot_name),
+        )
+        return row is not None
+
     async def is_blocked(self, telegram_id: int, bot_name: str) -> bool:
         self._validate_id(telegram_id)
         if bot_name not in BLOCKABLE_BOTS:
