@@ -19,20 +19,35 @@ logger = logging.getLogger(__name__)
 class _SendPacer:
     """Serialize outbound send starts to stay below Telegram's global rate limit."""
 
-    def __init__(self, interval_seconds: float = 0.05) -> None:
-        if interval_seconds < 0:
-            raise ValueError("interval_seconds must not be negative")
+    def __init__(
+        self,
+        interval_seconds: float = 0.05,
+        per_chat_interval_seconds: float = 1.05,
+    ) -> None:
+        if interval_seconds < 0 or per_chat_interval_seconds < 0:
+            raise ValueError("send intervals must not be negative")
         self._interval = interval_seconds
+        self._per_chat_interval = per_chat_interval_seconds
         self._lock = asyncio.Lock()
         self._next_send_at = 0.0
+        self._next_chat_send_at: dict[int, float] = {}
 
-    async def wait_turn(self) -> None:
+    async def wait_turn(self, chat_id: int | None = None) -> None:
         loop = asyncio.get_running_loop()
         async with self._lock:
-            delay = self._next_send_at - loop.time()
+            now = loop.time()
+            next_allowed = self._next_send_at
+            if chat_id is not None:
+                next_allowed = max(
+                    next_allowed, self._next_chat_send_at.get(chat_id, 0.0)
+                )
+            delay = next_allowed - now
             if delay > 0:
                 await asyncio.sleep(delay)
-            self._next_send_at = loop.time() + self._interval
+            now = loop.time()
+            self._next_send_at = now + self._interval
+            if chat_id is not None:
+                self._next_chat_send_at[chat_id] = now + self._per_chat_interval
 
 
 async def _send_message_with_rate_limit_retry(
@@ -43,7 +58,7 @@ async def _send_message_with_rate_limit_retry(
     pacer: _SendPacer,
 ) -> Message:
     """Retry an explicit Telegram 429 once; never retry ambiguous network failures."""
-    await pacer.wait_turn()
+    await pacer.wait_turn(recipient_id)
     try:
         return await bot.send_message(
             recipient_id,
