@@ -18,6 +18,7 @@ from tg_system.supervisor.command_queue import SupervisorCommandQueue
 
 BOT_NAMES = ("companion", "anonymous", "captcha")
 MAX_TELEGRAM_ID = 9_223_372_036_854_775_807
+SCORES_PAGE_SIZE = 50
 
 
 def _parse_telegram_id(value: str) -> int | None:
@@ -32,6 +33,16 @@ def _parse_anonymous_log_limit(value: str) -> int | None:
         return None
     limit = int(value)
     return limit if 1 <= limit <= 100 else None
+
+
+def _parse_scores_page(value: str | None) -> int | None:
+    """Parse an optional one-based page number without accepting Unicode digits."""
+    if value is None or value == "":
+        return 1
+    if not value.isascii() or not value.isdecimal():
+        return None
+    page = int(value)
+    return page if 1 <= page <= MAX_TELEGRAM_ID else None
 
 
 def _owner_only(owner_id: int):
@@ -283,16 +294,32 @@ def build_router(
         await message.answer("\n".join(lines))
 
     @router.message(Command("scores"), owner_filter)
-    async def scores(message: Message) -> None:
-        rows = await database.fetch_all(
-            "SELECT telegram_id, points FROM captcha_scores ORDER BY points DESC, telegram_id"
-        )
-        if not rows:
+    async def scores(message: Message, command: CommandObject) -> None:
+        page = _parse_scores_page((command.args or "").strip() or None)
+        if page is None:
+            await message.answer("Формат: /scores [номер_страницы]")
+            return
+
+        count_row = await database.fetch_one("SELECT COUNT(*) AS total FROM captcha_scores")
+        total = int(count_row["total"]) if count_row is not None else 0
+        if total == 0:
             await message.answer("Таблица результатов пока пуста.")
             return
-        lines = ["Результаты CAPTCHA:"]
+
+        page_count = (total + SCORES_PAGE_SIZE - 1) // SCORES_PAGE_SIZE
+        if page > page_count:
+            await message.answer(f"Такой страницы нет. Всего страниц: {page_count}.")
+            return
+
+        rows = await database.fetch_all(
+            """SELECT telegram_id, points FROM captcha_scores
+               ORDER BY points DESC, telegram_id LIMIT ? OFFSET ?""",
+            (SCORES_PAGE_SIZE, (page - 1) * SCORES_PAGE_SIZE),
+        )
+        lines = [f"Результаты CAPTCHA — страница {page}/{page_count} (участников: {total}):"]
         lines.extend(
-            f"{index}. {row['telegram_id']} — {row['points']}"
+            f"{(page - 1) * SCORES_PAGE_SIZE + index}. "
+            f"{row['telegram_id']} — {row['points']}"
             for index, row in enumerate(rows, start=1)
         )
         await message.answer("\n".join(lines))
