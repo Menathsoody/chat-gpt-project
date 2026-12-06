@@ -49,7 +49,7 @@ def build_router(
         await message.answer(
             "Панель управления экосистемой.\n"
             "Основные команды: /bots, /add, /remove, /check, /list, "
-            "/block, /unblock, /blocks, /scores, /stats, /backup, /pc."
+            "/block, /unblock, /blocks, /scores, /stats, /anonymous_logs, /backup, /pc."
         )
 
     @router.message(Command("help"), owner_filter)
@@ -268,6 +268,37 @@ def build_router(
             for index, row in enumerate(rows, start=1)
         )
         await message.answer("\n".join(lines))
+
+    @router.message(Command("anonymous_logs"), owner_filter)
+    async def anonymous_logs(message: Message, command: CommandObject) -> None:
+        raw_limit = (command.args or "20").strip()
+        if not raw_limit.isdigit() or not 1 <= int(raw_limit) <= 100:
+            await message.answer("Формат: /anonymous_logs [количество от 1 до 100]")
+            return
+        rows = await database.fetch_all(
+            """SELECT id, author_telegram_id, text, created_at, reply_to_message_id
+               FROM anonymous_messages ORDER BY id DESC LIMIT ?""",
+            (int(raw_limit),),
+        )
+        if not rows:
+            await message.answer("Анонимных сообщений пока нет.")
+            return
+        chunks: list[str] = ["Административный журнал Anonymous (автор виден только владельцу):"]
+        current = ""
+        for row in rows:
+            item = (
+                f"#{row['id']} | автор: {row['author_telegram_id']} | {row['created_at']}\\n"
+                f"{row['text']}\\n"
+                f"Ответ на внутреннее сообщение: {row['reply_to_message_id'] or 'нет'}\\n\\n"
+            )
+            if current and len(current) + len(item) > 3500:
+                chunks.append(current)
+                current = ""
+            current += item
+        if current:
+            chunks.append(current)
+        for chunk in chunks:
+            await message.answer(chunk)
 
     @router.message(Command("stats"), owner_filter)
     async def stats(message: Message, command: CommandObject) -> None:
