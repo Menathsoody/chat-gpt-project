@@ -67,7 +67,7 @@ def test_restore_rejects_unsupported_schema_version(tmp_path) -> None:
     database = tmp_path / "live.sqlite3"
     _create_valid_database(backup, user_id=111)
     with sqlite3.connect(backup) as connection:
-        connection.execute("UPDATE schema_migrations SET version = 999")
+        connection.execute("UPDATE schema_migrations SET version = 999 WHERE version = 7")
 
     with pytest.raises(RuntimeError, match="schema version"):
         restore_database(backup, database)
@@ -91,8 +91,9 @@ def test_restore_rejects_incomplete_schema_even_when_version_claims_latest(tmp_p
         connection.execute(
             "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
         )
-        connection.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (7, '2026-01-01T00:00:00Z')"
+        connection.executemany(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+            [(version, "2026-01-01T00:00:00Z") for version in range(1, 8)],
         )
         connection.execute("CREATE TABLE users (telegram_id INTEGER PRIMARY KEY)")
         connection.execute("INSERT INTO users (telegram_id) VALUES (111)")
