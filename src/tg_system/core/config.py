@@ -76,7 +76,8 @@ class Settings(BaseSettings):
 
     @field_validator(
         "admin_bot_token", "companion_bot_token",
-        "anonymous_bot_token", "captcha_bot_token", "blackjack_bot_token",\n        "companion_api_key", mode="before",
+        "anonymous_bot_token", "captcha_bot_token", "blackjack_bot_token",
+        "companion_api_key", mode="before",
     )
     @classmethod
     def normalize_optional_token(cls, value: object) -> object:
