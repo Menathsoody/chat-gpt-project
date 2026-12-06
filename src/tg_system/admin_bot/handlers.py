@@ -1,6 +1,8 @@
 """Telegram handlers for the owner-only administration bot."""
 
+import logging
 from datetime import UTC, datetime
+
 from aiogram import Router
 from aiogram.filters import Command
 from aiogram.filters.command import CommandObject
@@ -273,7 +275,7 @@ def build_router(
                 f"известная длительность {seconds // 3600} ч {(seconds % 3600) // 60} мин; "
                 f"последний старт {row['last_started'] or '—'}"
             )
-        await message.answer("\\n".join(lines))
+        await message.answer("\n".join(lines))
 
     @router.message(Command("backup"), owner_filter)
     async def backup(message: Message) -> None:
@@ -284,7 +286,6 @@ def build_router(
         try:
             saved = await database.backup_to(destination)
         except Exception:
-            import logging
             logging.getLogger(__name__).exception("Admin Bot backup failed")
             await message.answer("Не удалось создать или проверить резервную копию. Подробности в журнале.")
             return
