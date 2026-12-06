@@ -7,11 +7,12 @@ from aiogram.filters import CommandStart
 from aiogram.types import Message
 
 from tg_system.ai_companion.service import CompanionService, QueueFullError
+from tg_system.core.activity import ActivityTracker
 
 logger = logging.getLogger(__name__)
 
 
-def build_router(service: CompanionService) -> Router:
+def build_router(service: CompanionService, activity: ActivityTracker) -> Router:
     router = Router(name="ai_companion")
 
     @router.message(CommandStart())
@@ -31,6 +32,7 @@ def build_router(service: CompanionService) -> Router:
             await message.answer("Пока я принимаю только текстовые сообщения.")
             return
         try:
+            await activity.touch(message.from_user.id)
             answer = await service.ask(message.from_user.id, message.text)
         except PermissionError:
             await message.answer("Доступ к боту временно ограничен. Обратись к владельцу.")
