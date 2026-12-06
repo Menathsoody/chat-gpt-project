@@ -113,7 +113,44 @@ async def test_companion_rejects_request_waiting_on_user_lock_during_shutdown(
     await asyncio.sleep(0)
     release.set()
 
-    assert await asyncio.wait_for(first, timeout=1) == "reply to: first"
+    with pytest.raises(RuntimeError, match="cancelled during shutdown"):
+        await asyncio.wait_for(first, timeout=1)
     with pytest.raises(RuntimeError, match="not accepting requests"):
         await asyncio.wait_for(waiting, timeout=1)
     await asyncio.wait_for(closing, timeout=1)
+
+
+@pytest.mark.asyncio
+async def test_companion_shutdown_rejects_queued_requests(database, tmp_path):
+    prompt_path = tmp_path / "system.txt"
+    prompt_path.write_text("system", encoding="utf-8")
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class BlockingClient(FakeClient):
+        async def complete(self, messages, **kwargs):
+            entered.set()
+            await release.wait()
+            return "finished"
+
+    service = CompanionService(
+        database, AccessService(database), BlockingClient(),
+        system_prompt_path=prompt_path, model="test-model", context_size=4096,
+        max_output_tokens=128, temperature=0.7, top_p=0.9,
+        queue_maxsize=4, history_scan_limit=10, worker_count=1,
+    )
+    await service.start()
+    active = asyncio.create_task(service.ask(10005, "active"))
+    await asyncio.wait_for(entered.wait(), timeout=1)
+    queued = asyncio.create_task(service.ask(10006, "queued"))
+    for _ in range(100):
+        if service._queue.qsize() == 1:
+            break
+        await asyncio.sleep(0)
+    assert service._queue.qsize() == 1
+
+    await asyncio.wait_for(service.close(), timeout=1)
+    for task in (active, queued):
+        with pytest.raises(RuntimeError, match="shutdown"):
+            await asyncio.wait_for(task, timeout=1)
+    release.set()
