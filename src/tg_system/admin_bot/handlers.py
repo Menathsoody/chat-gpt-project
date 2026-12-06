@@ -89,29 +89,47 @@ def build_router(
 
     @router.message(Command("bots"), owner_filter)
     async def bots_status(message: Message) -> None:
-        rows = await database.fetch_all(
-            """SELECT process_name, event_type, pid, occurred_at, details
-               FROM process_events
-               WHERE id IN (
-                   SELECT MAX(id) FROM process_events GROUP BY process_name
-               ) ORDER BY process_name"""
+        events = await database.fetch_all(
+            """SELECT process_name, event_type, pid, occurred_at
+               FROM process_events ORDER BY id"""
         )
-        latest = {str(row["process_name"]): row for row in rows}
-        lines = ["Состояние процессов:"]
+        history: dict[str, list[object]] = {name: [] for name in BOT_NAMES}
+        for event in events:
+            name = str(event["process_name"])
+            if name in history:
+                history[name].append(event)
+
+        lines = ["Состояние процессов (по журналу Supervisor):"]
         for name in BOT_NAMES:
-            row = latest.get(name)
-            if row is None:
+            records = history[name]
+            if not records:
                 lines.append(f"• {name}: ещё не запускался")
                 continue
-            event = str(row["event_type"])
-            state = "работает" if event in {"started", "restarted"} else (
-                "остановлен" if event == "stopped" else "сбой/восстановление"
+            latest = records[-1]
+            latest_event = str(latest["event_type"])
+            started = next(
+                (event for event in reversed(records)
+                 if event["event_type"] in {"started", "restarted"}),
+                None,
             )
+            crashed = next(
+                (event for event in reversed(records) if event["event_type"] == "crashed"),
+                None,
+            )
+            if latest_event in {"started", "restarted"}:
+                state = "работает (по последнему событию)"
+            elif latest_event == "stopped":
+                state = "остановлен"
+            else:
+                state = "последнее событие — авария; восстановление проверяет Supervisor"
+            pid = started["pid"] if started is not None else latest["pid"]
+            started_at = started["occurred_at"] if started is not None else "—"
+            crashed_at = crashed["occurred_at"] if crashed is not None else "не было"
             lines.append(
-                f"• {name}: {state}; PID: {row['pid'] or '—'}; "
-                f"последнее событие: {row['occurred_at']}"
+                f"• {name}: {state}; PID: {pid or '—'}; "
+                f"запуск: {started_at}; последняя авария: {crashed_at}"
             )
-        await message.answer("\n".join(lines))
+        await message.answer("\\n".join(lines))
 
     @router.message(Command("add"), owner_filter)
     async def add_user(message: Message, command: CommandObject) -> None:
