@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from tg_system.ai_companion.service import CompanionService
+from tg_system.ai_companion.service import CompanionService, QueueFullError
 from tg_system.core.access import AccessService
 
 
@@ -156,3 +156,43 @@ async def test_companion_shutdown_rejects_queued_requests(database, tmp_path):
         with pytest.raises(RuntimeError, match="shutdown|shutting down"):
             await asyncio.wait_for(task, timeout=1)
     release.set()
+
+
+@pytest.mark.asyncio
+async def test_companion_bounds_active_queued_and_same_user_waiting_requests(database, tmp_path):
+    prompt_path = tmp_path / "system.txt"
+    prompt_path.write_text("system", encoding="utf-8")
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class BlockingClient(FakeClient):
+        async def complete(self, messages, **kwargs):
+            entered.set()
+            await release.wait()
+            return "finished"
+
+    service = CompanionService(
+        database, AccessService(database), BlockingClient(),
+        system_prompt_path=prompt_path, model="test-model", context_size=4096,
+        max_output_tokens=128, temperature=0.7, top_p=0.9,
+        queue_maxsize=1, history_scan_limit=10, worker_count=1,
+    )
+    await service.start()
+    active = asyncio.create_task(service.ask(10006, "active"))
+    await asyncio.wait_for(entered.wait(), timeout=1)
+    queued = asyncio.create_task(service.ask(10007, "queued"))
+
+    async def wait_until_queued():
+        while service._queue.qsize() != 1:
+            await asyncio.sleep(0.001)
+
+    await asyncio.wait_for(wait_until_queued(), timeout=1)
+    with pytest.raises(QueueFullError, match="capacity is full"):
+        await service.ask(10006, "same user waiting")
+    assert service._inflight_requests == 2
+
+    release.set()
+    assert await asyncio.wait_for(active, timeout=1) == "finished"
+    assert await asyncio.wait_for(queued, timeout=1) == "finished"
+    assert service._inflight_requests == 0
+    await service.close()
