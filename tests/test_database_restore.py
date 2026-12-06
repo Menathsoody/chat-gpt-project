@@ -8,7 +8,8 @@ from tg_system.core.restore_backup import restore_database
 
 
 def _create_valid_database(path, *, user_id: int) -> None:
-    with sqlite3.connect(path) as connection:
+    connection = sqlite3.connect(path)
+    try:
         connection.execute(
             "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
         )
@@ -19,6 +20,9 @@ def _create_valid_database(path, *, user_id: int) -> None:
             "CREATE TABLE users (telegram_id INTEGER PRIMARY KEY)"
         )
         connection.execute("INSERT INTO users (telegram_id) VALUES (?)", (user_id,))
+        connection.commit()
+    finally:
+        connection.close()
 
 
 def test_restore_replaces_database_and_keeps_safety_copy(tmp_path) -> None:
