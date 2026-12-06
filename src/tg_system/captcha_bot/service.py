@@ -271,7 +271,7 @@ class CaptchaService:
                  AND challenge_number = ? AND task_expires_at = ?
                  AND task_message_id IS NULL""",
             (
-                self._iso(now + timedelta(minutes=1)), self._iso(now), telegram_id,
+                self._iso(now + retry_delay), self._iso(now), telegram_id,
                 challenge_number, task_expires_at,
             ),
         )
