@@ -1,7 +1,6 @@
 """Telegram handlers for the owner-only administration bot."""
 
 from datetime import UTC, datetime
-from pathlib import Path
 from aiogram import Bot, Router
 from aiogram.filters import Command
 from aiogram.filters.command import CommandObject
@@ -281,7 +280,7 @@ def build_router(
     @router.message(Command("backup"), owner_filter)
     async def backup(message: Message) -> None:
         destination = (
-            database._path.parent / "backups" /
+            database.path.parent / "backups" /
             f"tg_system_{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.sqlite3"
         )
         try:
