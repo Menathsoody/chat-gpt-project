@@ -92,6 +92,7 @@ class ProcessManager:
         async with self._lock:
             if item.process is not None and item.process.returncode is None:
                 return self._snapshot(item)
+            item.restart_times.clear()
             await self._spawn(item, is_restart=False)
             return self._snapshot(item)
 
@@ -107,12 +108,18 @@ class ProcessManager:
 
             item.expected_stop = True
             item.state = "stopped"
-            process.terminate()
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
             try:
                 await asyncio.wait_for(process.wait(), timeout=self._stop_timeout)
             except TimeoutError:
                 logger.warning("Process %s did not stop in time; killing it", name)
-                process.kill()
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
                 await process.wait()
             item.process = None
             item.expected_stop = False
@@ -152,7 +159,11 @@ class ProcessManager:
         """Inspect children and recover unexpected exits, if restart budget allows."""
         if self._closing:
             return
-        await self._process_one_command()
+        try:
+            await self._commands.recover_inflight()
+            await self._process_one_command()
+        except Exception:
+            logger.exception("Could not read or process a supervisor command")
         async with self._lock:
             for item in self._items.values():
                 process = item.process
