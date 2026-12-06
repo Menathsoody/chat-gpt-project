@@ -9,6 +9,7 @@ from pathlib import Path
 import psutil
 import pytest
 
+from tg_system.supervisor import __main__ as supervisor_main
 from tg_system.supervisor.lock import (
     SupervisorAlreadyRunningError,
     SupervisorInstanceLock,
@@ -577,3 +578,15 @@ def test_tracked_descendant_cleanup_terminates_real_child_process() -> None:
         if child.poll() is None:
             child.kill()
             child.wait(timeout=5)
+
+
+
+def test_duplicate_supervisor_start_is_reported_without_traceback(caplog, monkeypatch):
+    async def fail_start():
+        raise SupervisorAlreadyRunningError("another supervisor owns the database")
+
+    monkeypatch.setattr(supervisor_main, "_run", fail_start)
+
+    supervisor_main.main()
+
+    assert "another supervisor owns the database" in caplog.text
