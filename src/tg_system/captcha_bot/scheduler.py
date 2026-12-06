@@ -23,7 +23,11 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                 chat_id = item["telegram_id"]
                 if chat_id is None:
                     continue
-                pending_persistence.pop(chat_id, None)
+                pending = pending_persistence.pop(chat_id, None)
+                if item["message_id"] is None and pending is None:
+                    # No Telegram message ID and no in-memory evidence of a
+                    # successful send: avoid notifying users about unseen tasks.
+                    continue
                 try:
                     await bot.send_message(
                         chat_id,
