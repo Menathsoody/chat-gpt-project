@@ -112,6 +112,10 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_managed_server_address(self) -> "Settings":
         parsed = urlsplit(self.companion_api_base_url)
+        if self.companion_max_tokens >= self.companion_context_size:
+            raise ValueError(
+                "COMPANION_MAX_TOKENS must be smaller than COMPANION_CONTEXT_SIZE"
+            )
         if self.companion_server_mode == "managed":
             if not _is_loopback_host(self.companion_server_host):
                 raise ValueError(
