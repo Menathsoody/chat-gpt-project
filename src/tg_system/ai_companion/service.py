@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -91,6 +90,7 @@ class CompanionService:
             raise ValueError("Message is too long; maximum is 4000 characters")
         if not await self._access.can_use(telegram_id, "companion"):
             raise PermissionError("Access to AI Companion is blocked")
+        await self._access.ensure_user(telegram_id)
 
         lock = self._user_locks.setdefault(telegram_id, asyncio.Lock())
         async with lock:
