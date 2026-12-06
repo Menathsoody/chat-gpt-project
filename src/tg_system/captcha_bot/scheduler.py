@@ -2,8 +2,10 @@
 
 import asyncio
 import logging
+from datetime import timedelta
 
 from aiogram import Bot
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 
 from tg_system.captcha_bot.service import CaptchaService
 
@@ -107,11 +109,39 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                         telegram_id,
                         f"CAPTCHA-задание: напиши число {number}. На ответ есть 30 минут.",
                     )
+                except TelegramRetryAfter as exc:
+                    await service.defer_failed_delivery(
+                        telegram_id,
+                        challenge_number=number,
+                        task_expires_at=expires_at,
+                        retry_delay=timedelta(seconds=max(1, exc.retry_after)),
+                    )
+                    logger.warning(
+                        "Telegram rate-limited CAPTCHA delivery to user %s; "
+                        "retrying after %s seconds",
+                        telegram_id,
+                        exc.retry_after,
+                    )
+                    continue
+                except (TelegramForbiddenError, TelegramBadRequest):
+                    await service.defer_failed_delivery(
+                        telegram_id,
+                        challenge_number=number,
+                        task_expires_at=expires_at,
+                        retry_delay=timedelta(minutes=30),
+                    )
+                    logger.exception(
+                        "Telegram permanently rejected CAPTCHA delivery to user %s; "
+                        "no further attempt will occur before the challenge expires",
+                        telegram_id,
+                    )
+                    continue
                 except Exception:
                     await service.defer_failed_delivery(
                         telegram_id,
                         challenge_number=number,
                         task_expires_at=expires_at,
+                        retry_delay=timedelta(minutes=1),
                     )
                     logger.exception(
                         "Could not send CAPTCHA challenge to user %s", telegram_id
