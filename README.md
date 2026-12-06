@@ -1,6 +1,6 @@
 # tg система
 
-Модульная экосистема из пяти независимых Telegram-ботов: Admin, Blackjack, AI Companion, Anonymous и CAPTCHA Challenge.
+Модульная экосистема независимых Telegram-приложений: Admin Bot, AI Companion, Anonymous Bot и CAPTCHA Challenge. Каждый бот запускается отдельным процессом; общая инфраструктура использует SQLite и Supervisor.
 
 Стек: Python 3.11+, aiogram 3, asyncio, SQLite. Локальная языковая модель будет работать отдельным процессом через llama.cpp server.
 
@@ -50,7 +50,7 @@ Linux/macOS:
 
 ## Process Supervisor
 
-The supervisor is a separate process responsible for the lifecycle of the four user-facing bots. It accepts only validated `start`, `stop`, and `restart` commands from the SQLite-backed command queue.
+The supervisor is a separate process responsible for the lifecycle of the three supported user-facing bots (AI Companion, Anonymous and CAPTCHA). It accepts only validated `start`, `stop`, and `restart` commands from the SQLite-backed command queue.
 
 Run it from the project root after installing the package:
 
@@ -58,7 +58,7 @@ Run it from the project root after installing the package:
 python -m tg_system.supervisor
 ```
 
-Admin, Anonymous and CAPTCHA bot entry points are now present. AI Companion has an independent entry point and is registered with Supervisor.
+Admin, Anonymous and CAPTCHA bot entry points are present. AI Companion has an independent entry point and is registered with Supervisor.
 
 Supervisor settings use the `TG_SYSTEM_SUPERVISOR_*` environment prefix. See `.env.example` for the available defaults.
 
@@ -117,6 +117,58 @@ python -m tg_system.anonymous_bot
 
 Supervisor запускает процесс командой `/startbot anonymous`, если задан `TG_SYSTEM_ANONYMOUS_BOT_TOKEN`.
 
+
+## Docker deployment
+
+Docker Compose runs Admin Bot and Supervisor in separate containers. Supervisor starts and monitors the three independent bot processes inside its container. The Admin Bot and child bots share one named Docker volume for the SQLite database.
+
+Prerequisites:
+- Docker Engine and the Docker Compose v2 plugin.
+- A configured `.env` file (copy `.env.example`).
+- The model weights and llama.cpp server binary are supplied separately; they are not included in the image.
+
+Build and start the infrastructure:
+
+```bash
+docker compose build
+docker compose up -d
+docker compose logs -f
+```
+
+The stack starts Admin Bot and Supervisor. Start the user-facing bots from the owner-only Admin Bot using `/startbot companion`, `/startbot anonymous`, or `/startbot captcha`. They can be stopped and restarted independently. A supervisor restart stops its child processes; after the stack returns, start the required bots again from Admin Bot.
+
+Stop the stack without deleting persistent data:
+
+```bash
+docker compose down
+```
+
+The named volume `tg_system_data` stores the SQLite database. Do not use `docker compose down -v` unless you intentionally want to delete that volume and its data.
+
+### llama.cpp connection from Docker
+
+- **External mode (recommended to start):** run llama.cpp on the host and set `TG_SYSTEM_COMPANION_API_BASE_URL=http://host.docker.internal:8080` in `.env`. The host server must listen on an interface reachable from Docker; restrict access with the host firewall and use an API key. The Compose file adds the `host.docker.internal:host-gateway` mapping for Linux hosts.
+- **Managed mode:** set `TG_SYSTEM_COMPANION_SERVER_MODE=managed`, `TG_SYSTEM_COMPANION_SERVER_HOST=127.0.0.1`, `TG_SYSTEM_COMPANION_SERVER_PORT=8080`, `TG_SYSTEM_COMPANION_API_BASE_URL=http://127.0.0.1:8080`, `TG_SYSTEM_COMPANION_SERVER_EXECUTABLE=/opt/llama.cpp/llama-server`, and `TG_SYSTEM_COMPANION_MODEL_PATH=/models/your-model.gguf`. Put the executable in the local `llama.cpp` directory and the GGUF file in `models`. Both directories are mounted read-only into the Supervisor container.
+
+For NVIDIA GPU access with managed mode, install a compatible NVIDIA driver and NVIDIA Container Toolkit on the Docker host, then launch with the GPU override:
+
+```bash
+docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
+```
+
+The GPU override reserves all available NVIDIA GPUs for the Supervisor container. It does not install drivers or the NVIDIA Container Toolkit. If GPU access is not available, use CPU settings or external mode.
+
+SQLite should remain on the local Docker named volume. Do not place the database on an arbitrary network filesystem shared by multiple hosts.
+
+### Docker troubleshooting
+
+```bash
+docker compose config
+docker compose ps
+docker compose logs --tail=200 supervisor admin
+```
+
+The project CI checks Python lint and tests. Docker image builds and actual container/GPU operation must still be verified on the target machine.
 
 ## AI Companion
 
