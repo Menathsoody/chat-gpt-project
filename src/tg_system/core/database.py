@@ -357,7 +357,12 @@ class Database:
                     await connection.commit()
                     logger.info("Applied database migration %s", version)
                 except BaseException:
-                    await connection.rollback()
+                    try:
+                        await connection.rollback()
+                    except Exception:
+                        logger.exception(
+                            "Could not roll back failed database migration %s", version
+                        )
                     raise
 
     async def execute(
