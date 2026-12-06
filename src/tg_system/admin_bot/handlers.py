@@ -288,8 +288,8 @@ def build_router(
         for row in rows:
             item = (
                 f"#{row['id']} | автор: {row['author_telegram_id']} | {row['created_at']}\n"
-                f"{str(row['text'])[:3000]}\\n"
-                f"Ответ на внутреннее сообщение: {row['reply_to_message_id'] or 'нет'}\\n\\n"
+                f"{str(row['text'])[:3000]}\n"
+                f"Ответ на внутреннее сообщение: {row['reply_to_message_id'] or 'нет'}\n\n"
             )
             if current and len(current) + len(item) > 3500:
                 chunks.append(current)
