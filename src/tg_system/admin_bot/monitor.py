@@ -78,13 +78,30 @@ class SystemMonitor:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
-            stdout, _ = await asyncio.wait_for(process.communicate(), timeout=3)
-        except TimeoutError:
-            process.kill()
-            await process.wait()
-            return None
         except OSError:
             return None
+
+        try:
+            stdout, _ = await asyncio.wait_for(process.communicate(), timeout=3)
+        except TimeoutError:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                # The command may exit between the timeout and the kill attempt.
+                pass
+            await process.wait()
+            return None
+        except asyncio.CancelledError:
+            # Do not leave nvidia-smi running if the Admin Bot is shutting down.
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            await asyncio.shield(process.wait())
+            raise
+        except OSError:
+            return None
+
         if process.returncode != 0:
             return None
         line = stdout.decode("utf-8", errors="replace").strip().splitlines()
