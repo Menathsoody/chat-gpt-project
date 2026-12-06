@@ -6,7 +6,7 @@
 
 ## Текущее состояние
 
-Созданы централизованная конфигурация, логирование, асинхронный слой SQLite, первая миграция общей схемы и начальные тесты базы данных. Сами боты, Supervisor и их бизнес-логика пока не реализованы.
+Созданы общая конфигурация, логирование, SQLite-слой с миграциями, Process Supervisor и начальная реализация Admin Bot. Остальные четыре пользовательских бота пока находятся на следующих этапах разработки.
 
 ## Установка
 
@@ -61,3 +61,28 @@ python -m tg_system.supervisor
 The bot entry-point modules are added in their respective implementation stages. Until then, the supervisor infrastructure and command queue can be tested, but bot processes cannot yet be launched.
 
 Supervisor settings use the `TG_SYSTEM_SUPERVISOR_*` environment prefix. See `.env.example` for the available defaults.
+
+
+## Admin Bot
+
+The owner-only Admin Bot runs independently:
+
+```bash
+python -m tg_system.admin_bot
+```
+
+Required environment variables:
+- `TG_SYSTEM_ADMIN_BOT_TOKEN`
+- `TG_SYSTEM_OWNER_TELEGRAM_ID`
+
+Available commands include process control, whitelist management for Anonymous/CAPTCHA,
+global and per-bot blocks, CAPTCHA scores, activity statistics, host metrics, and
+verified SQLite backup creation.
+
+The Admin Bot must be started separately from the Supervisor:
+
+```bash
+python -m tg_system.supervisor
+```
+
+Process start/stop/restart commands are queued in SQLite and handled by Supervisor.
