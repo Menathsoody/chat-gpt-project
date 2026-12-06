@@ -50,6 +50,7 @@ async def test_process_status_uses_live_lock_and_bounded_latest_event_history(da
         "последняя авария: 2026-12-06T11:00:00+00:00"
     )
     assert lines[2:] == [
+        "• blackjack: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
         "• anonymous: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
         "• captcha: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
     ]
@@ -65,7 +66,7 @@ async def test_stale_start_event_is_not_reported_as_running(database):
 
     lines = await process_status_lines(database)
 
-    assert lines[3].startswith(
+    assert lines[4].startswith(
         "• captcha: не работает (блокировка свободна; событие запуска устарело); PID: —;"
     )
 
@@ -79,7 +80,7 @@ async def test_manually_started_bot_is_visible_without_supervisor_event(database
     finally:
         lock.release()
 
-    assert lines[2].startswith(
+    assert lines[3].startswith(
         "• anonymous: работает (блокировка активна); PID: —;"
     )
 
