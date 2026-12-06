@@ -39,7 +39,9 @@ class CaptchaService:
         return True
 
     async def due_user_ids(self, limit: int = 100) -> list[int]:
-        """Return users whose next task is due, bounded to avoid unbounded work."""
+        """Return due or undelivered users, bounded to avoid unbounded work."""
+        if not 1 <= limit <= 1000:
+            raise ValueError("CAPTCHA scheduler batch limit must be between 1 and 1000")
         now = self._iso(self._now())
         rows = await self._database.fetch_all(
             """SELECT s.telegram_id FROM captcha_state AS s
