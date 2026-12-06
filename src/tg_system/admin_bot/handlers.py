@@ -19,6 +19,7 @@ from tg_system.supervisor.command_queue import SupervisorCommandQueue
 BOT_NAMES = ("companion", "anonymous", "captcha")
 MAX_TELEGRAM_ID = 9_223_372_036_854_775_807
 SCORES_PAGE_SIZE = 50
+BLOCKS_PAGE_SIZE = 10
 
 
 def _parse_telegram_id(value: str) -> int | None:
@@ -35,7 +36,7 @@ def _parse_anonymous_log_limit(value: str) -> int | None:
     return limit if 1 <= limit <= 100 else None
 
 
-def _parse_scores_page(value: str | None) -> int | None:
+def _parse_page_number(value: str | None) -> int | None:
     """Parse an optional one-based page number without accepting Unicode digits."""
     if value is None or value == "":
         return 1
@@ -142,7 +143,7 @@ def build_router(
             "/list [anonymous|captcha] — список участников\n"
             "/block <telegram_id> <all|bot> [причина] — блокировка\n"
             "/unblock <telegram_id> [bot] — снять блокировку\n"
-            "/blocks <telegram_id> — список блокировок\n"
+            "/blocks <telegram_id> [страница] — список блокировок\n"
             "/scores — таблица баллов CAPTCHA\n"
             "/anonymous_logs [количество] — журнал анонимных сообщений\n"
             "/stats [bot] — статистика активности\n"
@@ -221,11 +222,16 @@ def build_router(
             await message.answer("Формат: /check <положительный telegram_id>")
             return
         names = await access.whitelist_status(telegram_id)
-        blocks = await access.block_status(telegram_id)
+        block_count = await database.fetch_one(
+            """SELECT COUNT(*) AS total FROM user_blocks
+               WHERE telegram_id = ? AND (expires_at IS NULL OR expires_at > ?)""",
+            (telegram_id, datetime.now(UTC).isoformat()),
+        )
+        total_blocks = int(block_count["total"]) if block_count is not None else 0
         await message.answer(
             f"Пользователь {telegram_id}\n"
             f"Whitelist: {', '.join(names) if names else 'нет'}\n"
-            f"Активные блокировки: {len(blocks)}"
+            f"Активные блокировки: {total_blocks}"
         )
 
     @router.message(Command("list"), owner_filter)
@@ -277,20 +283,47 @@ def build_router(
 
     @router.message(Command("blocks"), owner_filter)
     async def list_blocks(message: Message, command: CommandObject) -> None:
-        raw_id = (command.args or "").strip()
-        telegram_id = _parse_telegram_id(raw_id)
-        if telegram_id is None:
-            await message.answer("Формат: /blocks <положительный telegram_id>")
+        parts = (command.args or "").split()
+        telegram_id = _parse_telegram_id(parts[0]) if 1 <= len(parts) <= 2 else None
+        page = _parse_page_number(parts[1]) if len(parts) == 2 else 1
+        if telegram_id is None or page is None:
+            await message.answer("Формат: /blocks <положительный telegram_id> [страница]")
             return
-        blocks = await access.block_status(telegram_id)
-        if not blocks:
+
+        now = datetime.now(UTC).isoformat()
+        count_row = await database.fetch_one(
+            """SELECT COUNT(*) AS total FROM user_blocks
+               WHERE telegram_id = ? AND (expires_at IS NULL OR expires_at > ?)""",
+            (telegram_id, now),
+        )
+        total = int(count_row["total"]) if count_row is not None else 0
+        if total == 0:
             await message.answer("Активных блокировок нет.")
             return
+
+        page_count = (total + BLOCKS_PAGE_SIZE - 1) // BLOCKS_PAGE_SIZE
+        if page > page_count:
+            await message.answer(f"Такой страницы нет. Всего страниц: {page_count}.")
+            return
+
+        blocks = await database.fetch_all(
+            """SELECT bot_name, reason, expires_at FROM user_blocks
+               WHERE telegram_id = ? AND (expires_at IS NULL OR expires_at > ?)
+               ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?""",
+            (telegram_id, now, BLOCKS_PAGE_SIZE, (page - 1) * BLOCKS_PAGE_SIZE),
+        )
         lines = [
-            f"Бот: {block['bot_name'] or 'все'}; причина: {block['reason'] or '—'}; "
-            f"до: {block['expires_at'] or 'бессрочно'}"
-            for block in blocks
+            f"Активные блокировки {telegram_id} — страница {page}/{page_count} "
+            f"(всего: {total}):"
         ]
+        for block in blocks:
+            reason = str(block["reason"] or "—")
+            if len(reason) > 120:
+                reason = reason[:117] + "..."
+            lines.append(
+                f"Бот: {block['bot_name'] or 'все'}; причина: {reason}; "
+                f"до: {block['expires_at'] or 'бессрочно'}"
+            )
         await message.answer("\n".join(lines))
 
     @router.message(Command("scores"), owner_filter)
