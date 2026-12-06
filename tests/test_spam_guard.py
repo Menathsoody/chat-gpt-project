@@ -123,3 +123,17 @@ async def test_spam_guard_explicitly_rejects_captcha(database) -> None:
 
     with pytest.raises(ValueError, match="only for Companion and Anonymous"):
         await guard.check(50505, "captcha")
+
+
+
+@pytest.mark.asyncio
+async def test_unauthorized_anonymous_sender_is_still_rate_limited(database) -> None:
+    guard = SpamGuard(database)
+
+    assert await guard.check(60606, "anonymous") == "allowed"
+
+    row = await database.fetch_one(
+        "SELECT COUNT(*) AS total FROM spam_events WHERE telegram_id = ?",
+        (60606,),
+    )
+    assert row["total"] == 1
