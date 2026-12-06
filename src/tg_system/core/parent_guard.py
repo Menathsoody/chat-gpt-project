@@ -1,4 +1,4 @@
-"""Detect loss of the parent Supervisor and stop managed bot polling."""
+"""Detect loss of the parent Supervisor and stop managed bot lifecycles."""
 
 from __future__ import annotations
 
@@ -47,7 +47,9 @@ class SupervisorParentGuard:
     def _parent_is_alive(self) -> bool:
         try:
             parent = psutil.Process(self.pid)
-            if not math.isclose(parent.create_time(), self.create_time, abs_tol=0.01):
+            if not math.isclose(
+                parent.create_time(), self.create_time, rel_tol=0.0, abs_tol=0.01
+            ):
                 return False
             return parent.status() != psutil.STATUS_ZOMBIE
         except (psutil.NoSuchProcess, psutil.ZombieProcess, psutil.AccessDenied):
@@ -61,45 +63,36 @@ class SupervisorParentGuard:
             await asyncio.sleep(self.poll_interval)
 
 
-async def run_polling_with_parent_guard(
-    dispatcher,
-    bot,
-    **polling_kwargs,
-) -> None:
-    """Run aiogram polling until it exits or its launching Supervisor disappears.
+def start_supervisor_parent_guard() -> asyncio.Task[None] | None:
+    """Watch the launching Supervisor for the complete bot lifecycle.
 
-    Direct/manual bot launches have no parent identity and retain normal polling
-    behavior. Supervisor-managed children cancel polling and enter their ordinary
-    cleanup path when the exact parent process is no longer verifiably alive.
+    The watcher cancels the bot's main task on parent loss. The bot's existing
+    finally block then closes Telegram, database, scheduler, and model resources.
     """
     guard = SupervisorParentGuard.from_environment()
     if guard is None:
-        await dispatcher.start_polling(bot, **polling_kwargs)
-        return
+        return None
 
-    polling_task = asyncio.create_task(
-        dispatcher.start_polling(bot, **polling_kwargs),
-        name="telegram-polling",
-    )
-    parent_task = asyncio.create_task(
-        guard.wait_for_parent_exit(),
-        name="supervisor-parent-watch",
-    )
-    try:
-        done, _ = await asyncio.wait(
-            (polling_task, parent_task),
-            return_when=asyncio.FIRST_COMPLETED,
+    owner = asyncio.current_task()
+    if owner is None:
+        raise RuntimeError("Parent guard must be started inside an asyncio task")
+
+    async def watch_parent() -> None:
+        await guard.wait_for_parent_exit()
+        logger.error(
+            "Supervisor process %s is no longer alive; stopping managed bot",
+            guard.pid,
         )
-        if parent_task in done:
-            await parent_task
-            logger.error(
-                "Supervisor process %s is no longer alive; stopping managed bot",
-                guard.pid,
-            )
-            return
-        await polling_task
-    finally:
-        for task in (polling_task, parent_task):
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(polling_task, parent_task, return_exceptions=True)
+        if not owner.done() and owner.cancelling() == 0:
+            owner.cancel()
+
+    return asyncio.create_task(watch_parent(), name="supervisor-parent-watch")
+
+
+async def stop_supervisor_parent_guard(task: asyncio.Task[None] | None) -> None:
+    """Stop the watcher before resource cleanup begins."""
+    if task is None:
+        return
+    if not task.done():
+        task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
