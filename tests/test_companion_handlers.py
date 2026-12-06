@@ -2,7 +2,7 @@
 
 import pytest
 
-from tg_system.core.telegram_text import split_telegram_text
+from tg_system.core.telegram_text import split_telegram_text, telegram_text_length
 
 
 def test_split_telegram_text_respects_utf16_limit_for_astral_characters() -> None:
@@ -31,3 +31,9 @@ def test_split_telegram_text_keeps_code_points_intact_at_boundary() -> None:
 def test_split_telegram_text_rejects_non_positive_limit(limit: int) -> None:
     with pytest.raises(ValueError, match="limit must be positive"):
         split_telegram_text("text", limit=limit)
+
+
+
+def test_telegram_text_length_counts_astral_characters_as_two_units() -> None:
+    assert telegram_text_length("😀" * 2048) == 4096
+    assert telegram_text_length("😀" * 2049) == 4098
