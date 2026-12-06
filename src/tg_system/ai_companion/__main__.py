@@ -87,6 +87,7 @@ async def _run() -> None:
     try:
         await instance_lock.acquire(wait=parent_guard_task is not None)
         await database.open()
+        await activity.recover_stale_sessions()
         if settings.companion_server_mode == "managed":
             runtime = LlamaServerRuntime(
                 executable=settings.companion_server_executable,
