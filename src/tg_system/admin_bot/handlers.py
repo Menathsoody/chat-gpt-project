@@ -2,6 +2,7 @@
 
 import logging
 from datetime import UTC, datetime
+from pathlib import Path
 
 from aiogram import Router
 from aiogram.filters import Command
@@ -38,7 +39,7 @@ def build_router(
     database: Database,
     owner_id: int,
     command_queue: SupervisorCommandQueue,
-    backup_directory,
+    backup_directory: Path,
 ) -> Router:
     router = Router(name="admin")
     access = AccessService(database)
