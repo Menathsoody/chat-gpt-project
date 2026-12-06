@@ -9,6 +9,7 @@ from aiogram.methods import SendMessage
 
 from tg_system.anonymous_bot.handlers import (
     _SendPacer,
+    _deliver_to_recipient_cancellation_safe,
     _record_delivery_with_retry,
     _send_message_with_rate_limit_retry,
 )
@@ -120,25 +121,27 @@ async def test_anonymous_send_does_not_retry_ambiguous_failures() -> None:
 
 
 @pytest.mark.asyncio
-async def test_reply_mapping_finishes_before_handler_cancellation() -> None:
-    import asyncio
-
-    from tg_system.anonymous_bot.handlers import _record_delivery_cancellation_safe
-
+async def test_anonymous_send_and_mapping_finish_before_handler_cancellation() -> None:
     service = FlakyAnonymousService(failures=0)
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def delayed_record(
-        message_id: int, recipient_id: int, telegram_message_id: int
-    ) -> None:
-        service.calls.append((message_id, recipient_id, telegram_message_id))
-        started.set()
-        await release.wait()
+    class DelayedBot:
+        async def send_message(self, *_args, **_kwargs):
+            started.set()
+            await release.wait()
+            return type("SentMessage", (), {"message_id": 321})()
 
-    service.record_delivery = delayed_record
     task = asyncio.create_task(
-        _record_delivery_cancellation_safe(service, 12, 22, 32)
+        _deliver_to_recipient_cancellation_safe(
+            DelayedBot(),
+            service,
+            12,
+            22,
+            "hello",
+            None,
+            _SendPacer(0),
+        )
     )
     await asyncio.wait_for(started.wait(), timeout=1)
     task.cancel()
@@ -147,7 +150,7 @@ async def test_reply_mapping_finishes_before_handler_cancellation() -> None:
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, timeout=1)
 
-    assert service.calls == [(12, 22, 32)]
+    assert service.calls == [(12, 22, 321)]
 
 
 
