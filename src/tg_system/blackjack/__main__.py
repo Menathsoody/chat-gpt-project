@@ -8,6 +8,7 @@ from aiogram.types import BotCommand
 
 from tg_system.blackjack.handlers import build_router
 from tg_system.blackjack.service import BlackjackService
+from tg_system.core.access import AccessService
 from tg_system.core.activity import ActivityTracker
 from tg_system.core.bot_lock import BotAlreadyRunningError, BotInstanceLock
 from tg_system.core.config import get_settings
@@ -38,7 +39,7 @@ async def _run() -> None:
         await activity.recover_stale_sessions()
         bot = Bot(token=settings.blackjack_bot_token)
         dispatcher = Dispatcher()
-        service = BlackjackService(database)
+        service = BlackjackService(database, AccessService(database))
         dispatcher.include_router(
             build_router(service, activity, settings.owner_telegram_id)
         )
