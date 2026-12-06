@@ -115,8 +115,13 @@ class LlamaServerRuntime:
             await self.stop()
             raise
 
+    def _health_url(self) -> str:
+        """Build a valid health URL for IPv4, IPv6, and DNS host names."""
+        host = f"[{self.host}]" if ":" in self.host and not self.host.startswith("[") else self.host
+        return f"http://{host}:{self.port}/health"
+
     async def _wait_until_ready(self) -> None:
-        health_url = f"http://{self.host}:{self.port}/health"
+        health_url = self._health_url()
         deadline = asyncio.get_running_loop().time() + self.startup_timeout
         async with httpx.AsyncClient(timeout=2.0) as client:
             while asyncio.get_running_loop().time() < deadline:
