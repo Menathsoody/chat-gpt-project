@@ -1,6 +1,8 @@
 """Tests for online SQLite backup creation and integrity verification."""
 
+import os
 import sqlite3
+import stat
 
 import pytest
 
@@ -12,6 +14,8 @@ async def test_backup_is_created_and_integrity_checked(database, tmp_path) -> No
         (123, "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00"),
     )
     backup = await database.backup_to(tmp_path / "backups" / "test.sqlite3")
+    if os.name != "nt":
+        assert stat.S_IMODE(backup.stat().st_mode) == 0o600
 
     connection = sqlite3.connect(backup)
     try:
