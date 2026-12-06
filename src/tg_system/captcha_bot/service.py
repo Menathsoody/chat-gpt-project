@@ -67,8 +67,6 @@ class CaptchaService:
     async def activate_due(self, telegram_id: int) -> tuple[int, str] | None:
         """Atomically activate one due challenge; return number and expiry."""
         now = self._now()
-        expires = now + timedelta(minutes=30)
-        number = self._randint(0, 99)
         now_text = self._iso(now)
         async with self._database.transaction() as connection:
             cursor = await connection.execute(
@@ -95,6 +93,8 @@ class CaptchaService:
                     str(pending["task_expires_at"]),
                 )
 
+            expires = now + timedelta(minutes=30)
+            number = self._randint(0, 99)
             cursor = await connection.execute(
                 """UPDATE captcha_state
                    SET task_status = 'active', challenge_number = ?,
