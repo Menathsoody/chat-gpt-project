@@ -299,6 +299,12 @@ class ProcessManager:
             if key.startswith("TG_SYSTEM_") and key not in allowed:
                 environment.pop(key)
         environment["TG_SYSTEM_DISABLE_DOTENV"] = "1"
+        # Include process creation time so children can detect PID reuse safely.
+        import psutil
+
+        parent = psutil.Process()
+        environment["TG_SYSTEM_SUPERVISOR_PID"] = str(parent.pid)
+        environment["TG_SYSTEM_SUPERVISOR_CREATE_TIME"] = repr(parent.create_time())
         return environment
 
     async def _spawn(self, item: _ManagedProcess, *, is_restart: bool) -> None:
