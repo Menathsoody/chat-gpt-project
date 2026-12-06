@@ -135,6 +135,17 @@ def _exclusive_process_locks(database_path: Path) -> Iterator[None]:
 
 
 def _copy_database(source: sqlite3.Connection, destination: Path) -> None:
+    if os.name != "nt":
+        try:
+            descriptor = os.open(
+                destination,
+                os.O_CREAT | os.O_EXCL | os.O_RDWR,
+                0o600,
+            )
+        except FileExistsError:
+            os.chmod(destination, 0o600)
+        else:
+            os.close(descriptor)
     target = sqlite3.connect(destination)
     try:
         source.backup(target)
