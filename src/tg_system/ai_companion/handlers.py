@@ -9,28 +9,9 @@ from aiogram.types import Message
 from tg_system.ai_companion.service import CompanionService, QueueFullError
 from tg_system.core.activity import ActivityTracker
 from tg_system.core.spam_guard import SpamGuard
+from tg_system.core.telegram_text import split_telegram_text
 
 logger = logging.getLogger(__name__)
-
-
-def split_telegram_text(text: str, *, limit: int = 4000) -> list[str]:
-    """Split text by Telegram's UTF-16 code-unit limit without cutting code points."""
-    if limit <= 0:
-        raise ValueError("limit must be positive")
-    chunks: list[str] = []
-    current: list[str] = []
-    current_units = 0
-    for character in text:
-        units = 2 if ord(character) > 0xFFFF else 1
-        if current and current_units + units > limit:
-            chunks.append("".join(current))
-            current = []
-            current_units = 0
-        current.append(character)
-        current_units += units
-    if current:
-        chunks.append("".join(current))
-    return chunks
 
 
 def build_router(
