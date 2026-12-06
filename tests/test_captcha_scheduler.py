@@ -111,3 +111,71 @@ async def test_message_id_persistence_retries_without_resending_message(monkeypa
         (12345, 987, "2026-12-06T13:00:00+00:00")
     ]
     assert service.deferred == []
+
+
+
+@pytest.mark.asyncio
+async def test_expiry_notice_sent_when_message_id_save_failed_but_send_succeeded(
+    monkeypatch,
+) -> None:
+    service = FakeService(save_failures=1)
+    bot = FakeBot()
+    expire_calls = 0
+    due_calls = 0
+    sleep_calls = 0
+
+    async def expire_due():
+        nonlocal expire_calls
+        expire_calls += 1
+        if expire_calls == 2:
+            return [{"telegram_id": 12345, "message_id": None}]
+        return []
+
+    async def due_user_ids():
+        nonlocal due_calls
+        due_calls += 1
+        return [12345] if due_calls == 1 else []
+
+    async def stop_after_second_iteration(_delay: float) -> None:
+        nonlocal sleep_calls
+        sleep_calls += 1
+        if sleep_calls == 2:
+            raise asyncio.CancelledError
+
+    service.expire_due = expire_due
+    service.due_user_ids = due_user_ids
+    monkeypatch.setattr(asyncio, "sleep", stop_after_second_iteration)
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_scheduler(bot, service, interval=1)
+
+    assert len(bot.sent) == 2
+    assert "CAPTCHA-задание" in bot.sent[0][1]
+    assert "Время задания истекло" in bot.sent[1][1]
+
+
+@pytest.mark.asyncio
+async def test_no_expiry_notice_for_challenge_that_was_never_sent(monkeypatch) -> None:
+    service = FakeService()
+    bot = FakeBot()
+    sleep_calls = 0
+
+    async def expire_due():
+        return [{"telegram_id": 12345, "message_id": None}]
+
+    async def no_due_users():
+        return []
+
+    async def stop_after_iteration(_delay: float) -> None:
+        nonlocal sleep_calls
+        sleep_calls += 1
+        raise asyncio.CancelledError
+
+    service.expire_due = expire_due
+    service.due_user_ids = no_due_users
+    monkeypatch.setattr(asyncio, "sleep", stop_after_iteration)
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_scheduler(bot, service, interval=1)
+
+    assert bot.sent == []
