@@ -339,3 +339,22 @@ async def test_expire_due_validates_and_bounds_batch_size(database):
     third_batch = await service.expire_due(limit=1)
     assert len(second_batch) == 1
     assert len(third_batch) == 1
+
+
+
+@pytest.mark.asyncio
+async def test_active_captcha_allows_unlimited_incorrect_attempts(database) -> None:
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: 42, now=clock)
+    await AccessService(database).add_to_whitelist(90909, ("captcha",))
+    assert await service.register(90909)
+    clock.advance(hours=5)
+    challenge = await service.activate_due(90909)
+    assert challenge == (42, challenge[1]) if challenge is not None else False
+
+    for _ in range(25):
+        assert (await service.answer(90909, "41"))["status"] == "incorrect"
+
+    result = await service.answer(90909, "42")
+    assert result["status"] == "correct"
+    assert result["points"] == 1
