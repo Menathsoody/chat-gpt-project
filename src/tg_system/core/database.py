@@ -421,13 +421,21 @@ class Database:
             try:
                 yield connection
             except BaseException:
-                await connection.rollback()
+                try:
+                    await connection.rollback()
+                except Exception:
+                    logger.exception("Could not roll back failed SQLite transaction")
                 raise
             else:
                 try:
                     await connection.commit()
                 except BaseException:
-                    await connection.rollback()
+                    try:
+                        await connection.rollback()
+                    except Exception:
+                        logger.exception(
+                            "Could not roll back SQLite transaction after commit failure"
+                        )
                     raise
 
     def _require_connection(self) -> aiosqlite.Connection:
