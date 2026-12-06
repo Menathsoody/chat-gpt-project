@@ -160,6 +160,18 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         """CREATE INDEX idx_bot_activity_open
             ON bot_activity (bot_name, telegram_id, ended_at)""",
     )),
+    (8, (
+        """CREATE TABLE spam_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            telegram_id INTEGER NOT NULL REFERENCES users(telegram_id) ON DELETE CASCADE,
+            bot_name TEXT NOT NULL CHECK (bot_name IN ('companion', 'anonymous')),
+            received_at TEXT NOT NULL
+        )""",
+        """CREATE INDEX idx_spam_events_user_time
+            ON spam_events (telegram_id, received_at)""",
+        """CREATE INDEX idx_spam_events_received_at
+            ON spam_events (received_at)""",
+    )),
 )
 
  
