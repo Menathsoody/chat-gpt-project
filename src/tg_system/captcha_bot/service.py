@@ -124,9 +124,9 @@ class CaptchaService:
         *,
         challenge_number: int,
         task_expires_at: str,
-    ) -> None:
+    ) -> bool:
         """Persist delivery only if the same challenge is still active."""
-        await self._database.execute(
+        changed = await self._database.execute(
             """UPDATE captcha_state SET task_message_id = ?, updated_at = ?
                WHERE telegram_id = ? AND task_status = 'active'
                  AND challenge_number = ? AND task_expires_at = ?
@@ -136,6 +136,7 @@ class CaptchaService:
                 challenge_number, task_expires_at,
             ),
         )
+        return changed == 1
 
     async def answer(self, telegram_id: int, raw_answer: str) -> dict[str, object]:
         """Apply an answer once, including expiry and score update atomically."""
