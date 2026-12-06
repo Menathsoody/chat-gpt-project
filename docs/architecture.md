@@ -386,3 +386,24 @@ Anonymous Bot — отдельный aiogram-процесс. Участник м
 Административная команда `/anonymous_logs [1..100]` доступна только владельцу через Admin Bot и показывает ID автора и текст. В группах/публичных чатах обработчики не работают. Текущая версия поддерживает текст; медиа не заявлены как реализованные.
 
 Тесты `tests/test_anonymous_service.py` покрывают рассылочный список без автора, нормализацию текста, минутный rate limit, recipient-specific reply mapping, неизвестный Reply, whitelist/block и граничную длину.
+
+
+## 17. AI Companion implementation
+
+AI Companion is implemented as an independent aiogram process at `python -m tg_system.ai_companion`. Its boundaries are:
+
+- `handlers.py`: private Telegram text transport and user-facing error messages;
+- `service.py`: per-user serialization, bounded FIFO queue, worker lifecycle, access checks, history persistence, and generation orchestration;
+- `context.py`: token-aware selection of the newest complete conversation turns;
+- `client.py`: model-agnostic asynchronous HTTP client for llama.cpp server;
+- `config/companion_system_prompt.txt`: one shared editable system prompt.
+
+Migration №6 creates `companion_messages`. Each row is linked to a Telegram user, has a constrained `user` or `assistant` role, content, and timestamp. The full transcript is append-only from the Companion service; no automatic deletion, summarization, or archive search is performed. A bounded recent-history query is used only as a candidate context, and llama.cpp tokenization decides which complete recent turns fit the configured prompt budget. Older rows remain stored.
+
+The system prompt is read for every generation, so a file edit affects both new and existing user conversations. The client formats messages with llama.cpp `/apply-template`, counts the resulting prompt with `/tokenize`, and calls `/v1/chat/completions`. The llama.cpp server remains a separate external process; Companion does not load a model in its Telegram process.
+
+Queue capacity, worker count, context size, output-token budget, sampling settings, API timeout, model alias, API URL, and prompt path are configurable through `TG_SYSTEM_COMPANION_*`. The default worker count is one to avoid saturating a single local GPU; concurrency can be raised only when the model server and hardware support it.
+
+### AI Companion verification boundaries
+
+Unit and integration tests cover context trimming, oversized prompts, input validation, and per-user history isolation. A real Telegram conversation, a live llama.cpp server, model replacement, and multi-process deployment still require environment-level verification. The configured context size must match the server's actual `--ctx-size`; the service cannot infer the loaded model's real runtime context limit from the environment variable alone.
