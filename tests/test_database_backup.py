@@ -64,3 +64,20 @@ async def test_backup_verification_supports_uri_special_characters_in_path(
     assert backup == destination.resolve()
     with sqlite3.connect(backup) as connection:
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+
+@pytest.mark.asyncio
+async def test_backup_rejects_foreign_key_violations(database, tmp_path) -> None:
+    await database._connection.execute("PRAGMA foreign_keys = OFF")
+    await database.execute(
+        """INSERT INTO whitelist_entries (telegram_id, bot_name, created_at)
+           VALUES (?, 'captcha', '2026-01-01T00:00:00Z')""",
+        (987654,),
+    )
+
+    destination = tmp_path / "invalid-backup.sqlite3"
+    with pytest.raises(RuntimeError, match="foreign_key_check"):
+        await database.backup_to(destination)
+
+    assert not destination.exists()
