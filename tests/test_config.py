@@ -150,3 +150,13 @@ def test_managed_companion_rejects_https_without_server_tls_configuration():
             companion_server_port=8080,
             companion_api_base_url="https://127.0.0.1:8080",
         )
+
+
+
+def test_companion_output_budget_must_fit_inside_context_window():
+    with pytest.raises(ValidationError, match="MAX_TOKENS must be smaller"):
+        Settings(
+            _env_file=None,
+            companion_context_size=512,
+            companion_max_tokens=512,
+        )
