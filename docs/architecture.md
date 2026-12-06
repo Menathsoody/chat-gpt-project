@@ -407,3 +407,12 @@ Queue capacity, worker count, context size, output-token budget, sampling settin
 ### AI Companion verification boundaries
 
 Unit and integration tests cover context trimming, oversized prompts, input validation, and per-user history isolation. A real Telegram conversation, a live llama.cpp server, model replacement, and multi-process deployment still require environment-level verification. The configured context size must match the server's actual `--ctx-size`; the service cannot infer the loaded model's real runtime context limit from the environment variable alone.
+
+
+## 18. Managed llama.cpp process mode
+
+AI Companion can either connect to an externally managed llama.cpp server (`TG_SYSTEM_COMPANION_SERVER_MODE=external`) or own a child `llama-server` process (`managed`). The managed mode builds an argument vector and calls `asyncio.create_subprocess_exec`; it never constructs a shell command. The model path must exist, and the executable must resolve through PATH or an explicit file path. The runtime waits for the server's `/health` endpoint with a bounded startup deadline, detects early process exit, and terminates the child during shutdown with a bounded graceful-stop period followed by kill if necessary.
+
+The command is configured through environment variables for GGUF path, executable, host/port, context size, GPU layer count, CPU threads, batch size, startup/shutdown deadlines, and optional server API key. The API base URL host/port is validated against the managed server bind address. GPU layer count defaults to `-1`, which delegates offload behavior to llama.cpp; actual VRAM fit depends on the selected GGUF quantization, context size, batch size, and hardware and must be checked on the target machine.
+
+The server binary and model weights are deliberately not bundled in the Python package or Docker image. They must be installed/provisioned separately. This avoids silently downloading large or hardware-specific binaries and weights. The default remains external mode so existing installations do not unexpectedly launch a model process.
