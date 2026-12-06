@@ -1,6 +1,6 @@
 """Persistent CAPTCHA challenge state transitions."""
 
-import secrets
+import random
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
@@ -15,7 +15,7 @@ class CaptchaService:
         self,
         database: Database,
         *,
-        randint: Callable[[int, int], int] = secrets.randbelow,
+        randint: Callable[[int, int], int] = random.randint,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self._database = database
@@ -151,6 +151,16 @@ class CaptchaService:
                 "message_id": int(row["task_message_id"]) if row["task_message_id"] else None,
             })
         return expired
+
+    async def defer_failed_delivery(self, telegram_id: int) -> None:
+        """Retry a challenge soon if Telegram could not deliver it."""
+        now = self._now()
+        await self._database.execute(
+            """UPDATE captcha_state SET task_status = 'waiting', next_task_at = ?,
+               challenge_number = NULL, task_expires_at = NULL, task_message_id = NULL,
+               updated_at = ? WHERE telegram_id = ? AND task_status = 'active'""",
+            (self._iso(now + timedelta(minutes=1)), self._iso(now), telegram_id),
+        )
 
     async def score(self, telegram_id: int) -> int:
         row = await self._database.fetch_one(
