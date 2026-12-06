@@ -4,7 +4,7 @@ import pytest
 
 from tg_system.admin_bot.handlers import (
     _parse_anonymous_log_limit,
-    _parse_scores_page,
+    _parse_page_number,
     _parse_telegram_id,
     process_status_lines,
 )
