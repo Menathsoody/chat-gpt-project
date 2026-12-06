@@ -4,6 +4,7 @@ import sqlite3
 
 import pytest
 
+from tg_system.core.database import _MIGRATIONS
 from tg_system.core.restore_backup import restore_database
 
 
@@ -11,15 +12,23 @@ def _create_valid_database(path, *, user_id: int) -> None:
     connection = sqlite3.connect(path)
     try:
         connection.execute(
-            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+            """CREATE TABLE schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at TEXT NOT NULL
+            )"""
         )
+        for version, statements in _MIGRATIONS:
+            for statement in statements:
+                connection.execute(statement)
+            connection.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (version, "2026-01-01T00:00:00Z"),
+            )
         connection.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (7, '2026-01-01T00:00:00Z')"
+            """INSERT INTO users (telegram_id, created_at, updated_at)
+               VALUES (?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')""",
+            (user_id,),
         )
-        connection.execute(
-            "CREATE TABLE users (telegram_id INTEGER PRIMARY KEY)"
-        )
-        connection.execute("INSERT INTO users (telegram_id) VALUES (?)", (user_id,))
         connection.commit()
     finally:
         connection.close()
@@ -72,3 +81,26 @@ def test_restore_rejects_same_source_and_destination(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="different files"):
         restore_database(database, database)
+
+
+
+def test_restore_rejects_incomplete_schema_even_when_version_claims_latest(tmp_path) -> None:
+    backup = tmp_path / "incomplete.sqlite3"
+    database = tmp_path / "live.sqlite3"
+    with sqlite3.connect(backup) as connection:
+        connection.execute(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (7, '2026-01-01T00:00:00Z')"
+        )
+        connection.execute("CREATE TABLE users (telegram_id INTEGER PRIMARY KEY)")
+        connection.execute("INSERT INTO users (telegram_id) VALUES (111)")
+
+    _create_valid_database(database, user_id=222)
+
+    with pytest.raises(RuntimeError, match="schema object"):
+        restore_database(backup, database)
+
+    with sqlite3.connect(database) as current:
+        assert current.execute("SELECT telegram_id FROM users").fetchone()[0] == 222
