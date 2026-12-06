@@ -129,7 +129,7 @@ class Database:
         try:
             await connection.execute("PRAGMA foreign_keys = ON")
             await connection.execute(f"PRAGMA busy_timeout = {self._busy_timeout_ms}")
-            await connection.execute("PRAGMA journal_mode = WAL")
+            await self._enable_wal_with_retry(connection)
             await connection.execute("PRAGMA synchronous = NORMAL")
             await connection.commit()
             self._connection = connection
@@ -140,6 +140,17 @@ class Database:
             raise
 
         logger.info("Database connection opened: %s", self._path.name)
+
+    async def _enable_wal_with_retry(self, connection: aiosqlite.Connection) -> None:
+        """Retry WAL activation when multiple processes open a new DB simultaneously."""
+        for attempt in range(6):
+            try:
+                await connection.execute("PRAGMA journal_mode = WAL")
+                return
+            except aiosqlite.OperationalError as exc:
+                if "locked" not in str(exc).lower() or attempt == 5:
+                    raise
+                await asyncio.sleep(min(0.05 * (2**attempt), 1.0))
 
     async def backup_to(self, destination: Path) -> Path:
         """Create and verify a consistent SQLite online backup."""
