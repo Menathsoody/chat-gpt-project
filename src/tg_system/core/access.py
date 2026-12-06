@@ -155,8 +155,8 @@ class AccessService:
 
     @staticmethod
     def _validate_id(telegram_id: int) -> None:
-        if isinstance(telegram_id, bool) or telegram_id <= 0:
-            raise ValueError("Telegram ID must be a positive integer")
+        if isinstance(telegram_id, bool) or not 0 < telegram_id <= 9_223_372_036_854_775_807:
+            raise ValueError("Telegram ID must be a positive 64-bit integer")
 
     @staticmethod
     def _now() -> str:
