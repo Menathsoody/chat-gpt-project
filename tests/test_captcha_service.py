@@ -157,7 +157,7 @@ async def test_due_user_batch_limit_is_validated(database):
 
 
 @pytest.mark.asyncio
-async def test_expired_undelivered_challenge_is_closed_without_notice(database):
+async def test_expired_undelivered_challenge_returns_no_message_id(database):
     clock = Clock()
     service = CaptchaService(database, randint=lambda low, high: 7, now=clock)
     await AccessService(database).add_to_whitelist(88888, ("captcha",))
