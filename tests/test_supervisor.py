@@ -490,3 +490,33 @@ async def test_status_keeps_exited_process_handle_for_monitor_cleanup(database):
     assert snapshot.pid is None
     assert item.process is process
     await manager.close()
+
+
+
+@pytest.mark.asyncio
+async def test_monitor_cleans_descendants_before_handling_crashed_bot(database, monkeypatch):
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+    manager._restart_limit = 0
+
+    class ExitedProcess:
+        pid = 8080
+        returncode = 1
+
+    item = manager._items["captcha"]
+    item.process = ExitedProcess()
+    item.state = "running"
+    item.descendants = {9090: 123.0}
+    cleaned = []
+
+    async def cleanup(target):
+        cleaned.append(dict(target.descendants))
+        target.descendants.clear()
+
+    monkeypatch.setattr(manager, "_terminate_descendants", cleanup)
+
+    await manager.monitor_once()
+
+    assert cleaned == [{9090: 123.0}]
+    assert item.descendants == {}
+    assert item.state == "failed"
+    assert item.process is None
