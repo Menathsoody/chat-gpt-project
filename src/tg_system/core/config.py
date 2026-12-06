@@ -1,4 +1,5 @@
 """Centralized environment-based application configuration."""
+import ipaddress
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -99,8 +100,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_managed_server_address(self) -> "Settings":
+        parsed = urlsplit(self.companion_api_base_url)
         if self.companion_server_mode == "managed":
-            parsed = urlsplit(self.companion_api_base_url)
             actual_port = parsed.port or (443 if parsed.scheme == "https" else 80)
             address_mismatch = parsed.hostname != self.companion_server_host
             port_mismatch = actual_port != self.companion_server_port
@@ -117,6 +118,15 @@ class Settings(BaseSettings):
                     "Supervisor stop timeout must exceed the managed llama-server "
                     "shutdown timeout by at least 2 seconds"
                 )
+
+        hosts = [parsed.hostname or ""]
+        if self.companion_server_mode == "managed":
+            hosts.append(self.companion_server_host)
+        if any(not _is_loopback_host(host) for host in hosts) and not self.companion_api_key:
+            raise ValueError(
+                "TG_SYSTEM_COMPANION_API_KEY is required when the llama.cpp API "
+                "uses a non-loopback network address"
+            )
         return self
 
 
