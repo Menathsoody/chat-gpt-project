@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ipaddress
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -24,12 +26,28 @@ class LlamaCppClient:
         normalized = base_url.rstrip("/")
         if not normalized.startswith(("http://", "https://")):
             raise ValueError("Companion API URL must use http:// or https://")
+        try:
+            hostname = urlsplit(normalized).hostname
+        except ValueError as exc:
+            raise ValueError("Companion API URL is malformed") from exc
+        if not hostname:
+            raise ValueError("Companion API URL must include a host")
+        try:
+            loopback = hostname.lower() == "localhost" or ipaddress.ip_address(
+                hostname
+            ).is_loopback
+        except ValueError:
+            loopback = False
+
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._base_url = normalized
         self._client = httpx.AsyncClient(
             base_url=normalized,
             timeout=httpx.Timeout(timeout),
             headers=headers,
+            # Do not let ambient HTTP_PROXY settings route local prompts and API keys
+            # away from the loopback llama-server. Remote HTTPS endpoints may use proxies.
+            trust_env=not loopback,
         )
 
     async def close(self) -> None:
