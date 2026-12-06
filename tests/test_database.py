@@ -263,3 +263,34 @@ async def test_close_can_be_retried_after_connection_close_failure(database, mon
     await database.close()
     assert not database.is_open
     assert calls == 2
+
+
+
+@pytest.mark.asyncio
+async def test_open_preserves_original_error_when_connection_close_fails(
+    tmp_path, monkeypatch
+):
+    database = Database(tmp_path / "open-failure.sqlite3")
+    original_close = aiosqlite.Connection.close
+    calls = 0
+
+    async def flaky_close(connection):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("temporary close failure")
+        await original_close(connection)
+
+    async def fail_migrations(_self):
+        raise ValueError("original migration failure")
+
+    monkeypatch.setattr(aiosqlite.Connection, "close", flaky_close)
+    monkeypatch.setattr(Database, "apply_migrations", fail_migrations)
+
+    with pytest.raises(ValueError, match="original migration failure"):
+        await database.open()
+
+    assert database.is_open
+    await database.close()
+    assert not database.is_open
+    assert calls == 2
