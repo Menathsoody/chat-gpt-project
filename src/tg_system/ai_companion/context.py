@@ -25,11 +25,17 @@ async def fit_context(
     if budget <= 0:
         raise ContextTooLargeError("Output reservation leaves no room for the prompt")
 
-    # History is stored in chronological order. Remove complete oldest turns only.
     recent = list(history)
     while True:
-        messages = [{"role": "system", "content": system_prompt}, *recent,
-                    {"role": "user", "content": new_message}]
+        # A scan limit can start on an assistant row; discard it rather than
+        # presenting an orphaned assistant message as the beginning of context.
+        while recent and recent[0]["role"] == "assistant":
+            recent.pop(0)
+        messages = [
+            {"role": "system", "content": system_prompt},
+            *recent,
+            {"role": "user", "content": new_message},
+        ]
         rendered = await client.format_messages(messages)
         if await client.count_tokens(rendered) <= budget:
             return messages
@@ -37,7 +43,7 @@ async def fit_context(
             raise ContextTooLargeError(
                 "The system prompt and current message exceed the configured context window"
             )
-        # Remove the oldest user message and its following assistant reply, if present.
+        # Remove the oldest user message and its paired assistant reply.
         recent.pop(0)
         if recent and recent[0]["role"] == "assistant":
             recent.pop(0)
