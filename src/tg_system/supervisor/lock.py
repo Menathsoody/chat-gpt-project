@@ -42,7 +42,7 @@ class SupervisorInstanceLock:
                 import fcntl
 
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except (OSError, BlockingIOError) as exc:
+        except OSError as exc:
             handle.close()
             raise SupervisorAlreadyRunningError(
                 "Another Supervisor instance already owns this database"
