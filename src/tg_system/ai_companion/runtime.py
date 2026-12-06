@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import shutil
 from pathlib import Path
 
@@ -78,9 +79,16 @@ class LlamaServerRuntime:
             "--threads", str(self.threads),
             "--batch-size", str(self.batch_size),
         ]
-        if self.api_key:
-            command.extend(["--api-key", self.api_key])
         return command
+
+    def _build_environment(self) -> dict[str, str]:
+        """Pass authentication through the documented environment interface, not argv."""
+        environment = os.environ.copy()
+        if self.api_key:
+            environment["LLAMA_API_KEY"] = self.api_key
+        else:
+            environment.pop("LLAMA_API_KEY", None)
+        return environment
 
     async def start(self) -> None:
         if self.is_running:
@@ -95,6 +103,7 @@ class LlamaServerRuntime:
                 *command,
                 stdout=None,
                 stderr=None,
+                env=self._build_environment(),
             )
         except OSError as exc:
             raise LlamaServerRuntimeError(
