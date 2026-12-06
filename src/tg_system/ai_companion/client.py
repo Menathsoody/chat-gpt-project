@@ -24,12 +24,13 @@ class LlamaCppClient:
         api_key: str | None = None,
     ) -> None:
         normalized = base_url.rstrip("/")
-        if not normalized.startswith(("http://", "https://")):
-            raise ValueError("Companion API URL must use http:// or https://")
         try:
-            hostname = urlsplit(normalized).hostname
+            parsed_url = urlsplit(normalized)
+            hostname = parsed_url.hostname
         except ValueError as exc:
             raise ValueError("Companion API URL is malformed") from exc
+        if parsed_url.scheme.lower() not in {"http", "https"}:
+            raise ValueError("Companion API URL must use http:// or https://")
         if not hostname:
             raise ValueError("Companion API URL must include a host")
         try:
