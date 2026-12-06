@@ -1,0 +1,49 @@
+"""Telegram handlers for the CAPTCHA Challenge bot."""
+
+from aiogram import Router
+from aiogram.filters import CommandStart
+from aiogram.types import Message, ReplyParameters
+
+from tg_system.captcha_bot.service import CaptchaService
+from tg_system.core.access import AccessService
+from tg_system.core.database import Database
+
+
+def build_router(database: Database, service: CaptchaService) -> Router:
+    router = Router(name="captcha")
+    access = AccessService(database)
+
+    @router.message(CommandStart())
+    async def start(message: Message) -> None:
+        if message.from_user is None:
+            return
+        if not await service.register(message.from_user.id):
+            await message.answer("Доступ к боту не разрешён. Обратись к владельцу.")
+            return
+        await message.answer(
+            "Ты подключён к CAPTCHA Challenge. Первое задание придёт автоматически "
+            "через случайный интервал от 5 до 8 часов. На каждое задание даётся 30 минут."
+        )
+
+    @router.message()
+    async def handle_answer(message: Message) -> None:
+        if message.from_user is None or not await access.can_use(message.from_user.id, "captcha"):
+            return
+        result = await service.answer(message.from_user.id, message.text or "")
+        status = result["status"]
+        task_message_id = result.get("message_id")
+        reply = (
+            ReplyParameters(message_id=int(task_message_id))
+            if task_message_id is not None else None
+        )
+        if status == "correct":
+            await message.answer(
+                f"Верно! Начислен 1 балл. Всего баллов: {result['points']}.",
+                reply_parameters=reply,
+            )
+        elif status == "incorrect":
+            await message.answer("Неверно. Попробуй ещё раз.", reply_parameters=reply)
+        elif status == "expired":
+            await message.answer("Время задания истекло. Следующее появится через 5–8 часов.")
+
+    return router
