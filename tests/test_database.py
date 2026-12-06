@@ -50,3 +50,21 @@ async def test_execute_and_fetch(database):
     assert affected == 1
     assert row is not None
     assert row["telegram_id"] == 987654
+
+
+@pytest.mark.asyncio
+async def test_database_operation_waiting_for_close_does_not_use_closed_connection(database):
+    await database._lock.acquire()
+    import asyncio
+
+    close_task = asyncio.create_task(database.close())
+    await asyncio.sleep(0)
+    fetch_task = __import__("asyncio").create_task(
+        database.fetch_one("SELECT 1 AS value")
+    )
+    await __import__("asyncio").sleep(0)
+    database._lock.release()
+
+    await close_task
+    with pytest.raises(RuntimeError, match="Database is not open"):
+        await fetch_task
