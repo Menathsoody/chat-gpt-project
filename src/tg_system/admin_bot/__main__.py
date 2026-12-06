@@ -55,6 +55,7 @@ async def _run() -> None:
             BotCommand(command="stats", description="Статистика активности"),
             BotCommand(command="backup", description="Создать резервную копию"),
             BotCommand(command="pc", description="Мониторинг компьютера"),
+            BotCommand(command="model", description="Состояние llama.cpp"),
         ]
         await bot.set_my_commands(commands)
         await dispatcher.start_polling(
