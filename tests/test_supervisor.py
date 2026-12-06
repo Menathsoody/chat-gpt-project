@@ -612,3 +612,27 @@ def test_supervisor_lock_does_not_mask_operating_system_errors(
 
     assert error.value.errno == errno.EIO
     assert lock._file is None
+
+
+
+@pytest.mark.asyncio
+async def test_failed_process_action_marks_queued_command_failed(database, monkeypatch):
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+    item = manager._items["captcha"]
+    item.descendants = {12345: 100.0}
+
+    async def cleanup(_target):
+        return False
+
+    monkeypatch.setattr(manager, "_terminate_descendants", cleanup)
+    command_id = await manager._commands.enqueue("captcha", "start")
+
+    await manager._process_one_command()
+
+    row = await database.fetch_one(
+        "SELECT status, error FROM supervisor_commands WHERE id = ?",
+        (command_id,),
+    )
+    assert row["status"] == "failed"
+    assert "Could not terminate previous child processes" in row["error"]
+    await manager.close()
