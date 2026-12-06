@@ -1,0 +1,80 @@
+"""Tests for per-user Companion history and queue processing."""
+
+import pytest
+
+from tg_system.ai_companion.service import CompanionService
+from tg_system.core.access import AccessService
+
+
+class FakeClient:
+    async def format_messages(self, messages):
+        return repr(messages)
+
+    async def count_tokens(self, text):
+        return len(text)
+
+    async def complete(self, messages, **kwargs):
+        return f"reply to: {messages[-1]['content']}"
+
+
+@pytest.mark.asyncio
+async def test_companion_persists_separate_histories(database, tmp_path):
+    prompt_path = tmp_path / "system.txt"
+    prompt_path.write_text("You are a test companion.", encoding="utf-8")
+    service = CompanionService(
+        database,
+        AccessService(database),
+        FakeClient(),
+        system_prompt_path=prompt_path,
+        model="test-model",
+        context_size=4096,
+        max_output_tokens=128,
+        temperature=0.7,
+        top_p=0.9,
+        queue_maxsize=4,
+        history_scan_limit=100,
+        worker_count=2,
+    )
+    await service.start()
+    try:
+        first = await service.ask(10001, "hello from A")
+        second = await service.ask(10002, "hello from B")
+        assert first == "reply to: hello from A"
+        assert second == "reply to: hello from B"
+
+        rows_a = await database.fetch_all(
+            "SELECT role, content FROM companion_messages WHERE telegram_id = ? ORDER BY id",
+            (10001,),
+        )
+        rows_b = await database.fetch_all(
+            "SELECT role, content FROM companion_messages WHERE telegram_id = ? ORDER BY id",
+            (10002,),
+        )
+        assert [row["content"] for row in rows_a] == [
+            "hello from A", "reply to: hello from A"
+        ]
+        assert [row["content"] for row in rows_b] == [
+            "hello from B", "reply to: hello from B"
+        ]
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+async def test_companion_rejects_empty_and_oversized_input(database, tmp_path):
+    prompt_path = tmp_path / "system.txt"
+    prompt_path.write_text("system", encoding="utf-8")
+    service = CompanionService(
+        database, AccessService(database), FakeClient(),
+        system_prompt_path=prompt_path, model="test-model", context_size=4096,
+        max_output_tokens=128, temperature=0.7, top_p=0.9,
+        queue_maxsize=2, history_scan_limit=10, worker_count=1,
+    )
+    await service.start()
+    try:
+        with pytest.raises(ValueError, match="empty"):
+            await service.ask(10003, "  ")
+        with pytest.raises(ValueError, match="too long"):
+            await service.ask(10003, "x" * 4001)
+    finally:
+        await service.close()
