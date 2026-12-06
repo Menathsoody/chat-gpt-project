@@ -1,6 +1,10 @@
 """Tests for the SQLite-backed supervisor command queue."""
 
+import asyncio
+
 import pytest
+
+from tg_system.core.database import Database
 
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 from tg_system.supervisor.registry import default_registry
@@ -45,3 +49,25 @@ async def test_interrupted_command_can_be_recovered(database) -> None:
 
     assert command is not None
     assert command["id"] == command_id
+
+
+
+@pytest.mark.asyncio
+async def test_two_queue_consumers_cannot_claim_the_same_command(database) -> None:
+    second_database = Database(database.path)
+    await second_database.open()
+    try:
+        first_queue = SupervisorCommandQueue(database, default_registry())
+        second_queue = SupervisorCommandQueue(second_database, default_registry())
+        command_id = await first_queue.enqueue("captcha", "restart")
+
+        first_claim, second_claim = await asyncio.gather(
+            first_queue.claim_next(),
+            second_queue.claim_next(),
+        )
+
+        claims = [claim for claim in (first_claim, second_claim) if claim is not None]
+        assert len(claims) == 1
+        assert claims[0]["id"] == command_id
+    finally:
+        await second_database.close()
