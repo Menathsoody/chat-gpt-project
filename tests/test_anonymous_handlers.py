@@ -168,3 +168,18 @@ async def test_anonymous_send_pacer_spaces_concurrent_requests() -> None:
     assert len(started) == 3
     assert started[1] - started[0] >= 0.08
     assert started[2] - started[1] >= 0.08
+
+
+
+@pytest.mark.asyncio
+async def test_anonymous_send_pacer_respects_per_chat_limit() -> None:
+    pacer = _SendPacer(interval_seconds=0, per_chat_interval_seconds=0.1)
+    loop = asyncio.get_running_loop()
+    started: list[float] = []
+
+    await pacer.wait_turn(telegram_id := 12345)
+    started.append(loop.time())
+    await pacer.wait_turn(telegram_id)
+    started.append(loop.time())
+
+    assert started[1] - started[0] >= 0.08
