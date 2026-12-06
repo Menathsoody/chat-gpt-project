@@ -86,6 +86,21 @@ def _bot_instance_is_active(database_path: Path, bot_name: str) -> bool:
     return False
 
 
+async def model_status_line(database: Database) -> str:
+    """Describe the latest health report written by the Companion process."""
+    row = await database.fetch_one(
+        """SELECT mode, model, status, checked_at, detail
+           FROM companion_server_status WHERE id = 1"""
+    )
+    if row is None:
+        return "llama.cpp: состояние пока неизвестно (Companion ещё не передал проверку)."
+    detail = f"; деталь: {row['detail']}" if row["detail"] else ""
+    return (
+        f"llama.cpp: {row['status']} | режим: {row['mode']} | "
+        f"модель: {row['model']} | проверено: {row['checked_at']}{detail}"
+    )
+
+
 async def process_status_lines(database: Database) -> list[str]:
     """Report live lock state and use the event log only as historical context."""
     lines = ["Состояние процессов (по блокировкам и журналу Supervisor):"]
@@ -129,6 +144,7 @@ async def process_status_lines(database: Database) -> list[str]:
             f"запуск: {started_at or '—'}; "
             f"последняя авария: {crashed_at or 'не было'}"
         )
+    lines.append(await model_status_line(database))
     return lines
 
 
@@ -514,6 +530,10 @@ def build_router(
             )
             return
         await message.answer(f"Резервная копия создана и проверена: {saved.name}")
+
+    @router.message(Command("model"), owner_filter)
+    async def model_status(message: Message) -> None:
+        await message.answer(await model_status_line(database))
 
     @router.message(Command("pc"), owner_filter)
     async def pc_status(message: Message) -> None:
