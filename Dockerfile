@@ -9,7 +9,7 @@ WORKDIR /app
 RUN groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --create-home app \
     && mkdir -p /app/data /app/logs /models /opt/llama.cpp \
-    && chown -R app:app /app
+    && chown app:app /app/data /app/logs
 
 COPY pyproject.toml README.md ./
 COPY src ./src
