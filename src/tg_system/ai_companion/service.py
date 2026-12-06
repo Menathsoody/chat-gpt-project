@@ -94,6 +94,10 @@ class CompanionService:
 
         lock = self._user_locks.setdefault(telegram_id, asyncio.Lock())
         async with lock:
+            # Shutdown may begin while this request waits for the per-user lock.
+            # Never enqueue behind worker sentinels: no worker would resolve its future.
+            if self._closing or not self._workers:
+                raise RuntimeError("AI Companion is not accepting requests")
             future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
             try:
                 self._queue.put_nowait(_Request(telegram_id, text.strip(), future))
