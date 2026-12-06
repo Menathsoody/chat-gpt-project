@@ -205,3 +205,43 @@ async def test_stale_delivery_result_cannot_modify_newer_challenge(database):
     assert state["task_status"] == "active"
     assert state["task_message_id"] is None
     assert state["task_expires_at"] == second[1]
+
+
+@pytest.mark.asyncio
+async def test_expire_due_does_not_close_replacement_challenge(database, monkeypatch) -> None:
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: low, now=clock)
+    await AccessService(database).add_to_whitelist(77777, ("captcha",))
+    assert await service.register(77777)
+    clock.advance(hours=5)
+    old_challenge = await service.activate_due(77777)
+    assert old_challenge is not None
+    clock.advance(minutes=31)
+
+    original_fetch_all = database.fetch_all
+    replaced = False
+
+    async def fetch_then_replace(query, parameters=()):
+        nonlocal replaced
+        rows = await original_fetch_all(query, parameters)
+        if "SELECT telegram_id, task_message_id, task_expires_at" in query and not replaced:
+            replaced = True
+            future_expiry = (clock() + timedelta(minutes=30)).isoformat()
+            await database.execute(
+                """UPDATE captcha_state SET challenge_number = 42,
+                   task_expires_at = ?, task_message_id = NULL
+                   WHERE telegram_id = ? AND task_status = 'active'""",
+                (future_expiry, 77777),
+            )
+        return rows
+
+    monkeypatch.setattr(database, "fetch_all", fetch_then_replace)
+    assert await service.expire_due() == []
+
+    row = await database.fetch_one(
+        "SELECT task_status, challenge_number, task_expires_at FROM captcha_state "
+        "WHERE telegram_id = ?",
+        (77777,),
+    )
+    assert row["task_status"] == "active"
+    assert row["challenge_number"] == 42
