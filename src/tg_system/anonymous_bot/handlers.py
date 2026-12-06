@@ -34,20 +34,24 @@ class _SendPacer:
 
     async def wait_turn(self, chat_id: int | None = None) -> None:
         loop = asyncio.get_running_loop()
-        async with self._lock:
-            now = loop.time()
-            next_allowed = self._next_send_at
-            if chat_id is not None:
-                next_allowed = max(
-                    next_allowed, self._next_chat_send_at.get(chat_id, 0.0)
-                )
-            delay = next_allowed - now
-            if delay > 0:
-                await asyncio.sleep(delay)
-            now = loop.time()
-            self._next_send_at = now + self._interval
-            if chat_id is not None:
-                self._next_chat_send_at[chat_id] = now + self._per_chat_interval
+        while True:
+            async with self._lock:
+                now = loop.time()
+                next_allowed = self._next_send_at
+                if chat_id is not None:
+                    next_allowed = max(
+                        next_allowed, self._next_chat_send_at.get(chat_id, 0.0)
+                    )
+                delay = next_allowed - now
+                if delay <= 0:
+                    self._next_send_at = now + self._interval
+                    if chat_id is not None:
+                        self._next_chat_send_at[chat_id] = (
+                            now + self._per_chat_interval
+                        )
+                    return
+            # Do not hold the global lock while one chat is waiting for its own limit.
+            await asyncio.sleep(delay)
 
 
 async def _send_message_with_rate_limit_retry(
