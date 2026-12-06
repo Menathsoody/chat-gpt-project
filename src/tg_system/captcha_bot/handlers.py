@@ -15,6 +15,16 @@ def _is_private_user_message(message: Message) -> bool:
     return message.from_user is not None and message.chat.type == "private"
 
 
+def _reply_parameters(message_id: int | None) -> ReplyParameters | None:
+    """Send the response even if the original task message was deleted."""
+    if message_id is None:
+        return None
+    return ReplyParameters(
+        message_id=int(message_id),
+        allow_sending_without_reply=True,
+    )
+
+
 def build_router(database: Database, service: CaptchaService, activity: ActivityTracker) -> Router:
     router = Router(name="captcha")
     access = AccessService(database)
@@ -42,13 +52,7 @@ def build_router(database: Database, service: CaptchaService, activity: Activity
         result = await service.answer(message.from_user.id, message.text or "")
         status = result["status"]
         task_message_id = result.get("message_id")
-        reply = (
-            ReplyParameters(
-                message_id=int(task_message_id),
-                allow_sending_without_reply=True,
-            )
-            if task_message_id is not None else None
-        )
+        reply = _reply_parameters(task_message_id)
         if status == "correct":
             await message.answer(
                 f"Верно! Начислен 1 балл. Всего баллов: {result['points']}.",
