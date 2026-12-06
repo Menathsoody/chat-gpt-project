@@ -78,9 +78,16 @@ def new_game(telegram_id: int, rng: random.Random | None = None) -> dict[str, An
     return state
 
 
-def _score_for_damage(cards: list[str]) -> tuple[int, bool]:
-    total = hand_total(cards)
-    return (21 if total > 21 else total), total > 21
+def calculate_damage(totals: list[int], multiplier: int = 1) -> list[int]:
+    """Calculate losses: leader difference, or distance above 21 for a bust."""
+    if not totals or multiplier < 1:
+        raise ValueError("Scores and a positive damage multiplier are required")
+    scores = [(21 if total > 21 else total, total > 21) for total in totals]
+    leader_score = max(score for score, _bust in scores)
+    return [
+        max(0, total - 21 if bust else leader_score - score) * multiplier
+        for (score, bust), total in zip(scores, totals, strict=True)
+    ]
 
 
 def _start_next_round(state: dict[str, Any], rng: random.Random) -> None:
@@ -104,13 +111,10 @@ def _resolve_round(state: dict[str, Any], rng: random.Random) -> None:
             bot["cards"].append(_draw(state, rng))
 
     participants = [state["player"], *state["bots"]]
-    scored = [_score_for_damage(person["cards"]) for person in participants]
-    leader_score = max(score for score, _bust in scored)
+    totals = [hand_total(person["cards"]) for person in participants]
     multiplier = min(3, 1 + (state["round"] - 1) // 3)
-    losses: list[int] = []
-    for score, bust in scored:
-        difference = score - 21 if bust else leader_score - score
-        losses.append(max(0, difference) * multiplier)
+    losses = calculate_damage(totals, multiplier)
+    leader_score = max(21 if total > 21 else total for total in totals)
 
     for person, loss in zip(participants, losses, strict=True):
         person["health"] = max(0, person["health"] - loss)
