@@ -8,8 +8,8 @@ from tg_system.captcha_bot.scheduler import run_scheduler
 
 
 class FakeService:
-    def __init__(self, *, save_error: bool = False) -> None:
-        self.save_error = save_error
+    def __init__(self, *, save_failures: int = 0) -> None:
+        self.save_failures = save_failures
         self.deferred: list[tuple[int, int, str]] = []
         self.saved: list[tuple[int, int, str]] = []
 
@@ -26,7 +26,8 @@ class FakeService:
         self, telegram_id: int, message_id: int, *,
         challenge_number: int, task_expires_at: str
     ) -> bool:
-        if self.save_error:
+        if self.save_failures:
+            self.save_failures -= 1
             raise RuntimeError("database unavailable")
         self.saved.append((telegram_id, message_id, task_expires_at))
         return True
@@ -53,7 +54,7 @@ class FakeBot:
 async def test_database_failure_after_send_does_not_invalidate_delivered_challenge(
     monkeypatch,
 ) -> None:
-    service = FakeService(save_error=True)
+    service = FakeService(save_failures=1)
     bot = FakeBot()
 
     async def stop_after_iteration(_delay: float) -> None:
@@ -85,3 +86,28 @@ async def test_telegram_send_failure_defers_challenge_for_retry(monkeypatch) -> 
     assert service.deferred == [
         (12345, 42, "2026-12-06T13:00:00+00:00")
     ]
+
+
+
+@pytest.mark.asyncio
+async def test_message_id_persistence_retries_without_resending_message(monkeypatch) -> None:
+    service = FakeService(save_failures=1)
+    bot = FakeBot()
+    sleep_calls = 0
+
+    async def stop_after_second_iteration(_delay: float) -> None:
+        nonlocal sleep_calls
+        sleep_calls += 1
+        if sleep_calls == 2:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "sleep", stop_after_second_iteration)
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_scheduler(bot, service, interval=1)
+
+    assert len(bot.sent) == 1
+    assert service.saved == [
+        (12345, 987, "2026-12-06T13:00:00+00:00")
+    ]
+    assert service.deferred == []
