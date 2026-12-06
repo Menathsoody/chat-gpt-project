@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from tg_system.core.database import Database
+from tg_system.supervisor.command_queue import SupervisorCommandQueue
 from tg_system.supervisor.registry import ProcessDefinition
 
 logger = logging.getLogger(__name__)
@@ -72,6 +73,7 @@ class ProcessManager:
 
         self._database = database
         self._registry = dict(registry)
+        self._commands = SupervisorCommandQueue(database, registry)
         self._project_root = (project_root or Path.cwd()).resolve()
         self._stop_timeout = stop_timeout
         self._restart_limit = restart_limit
@@ -150,6 +152,7 @@ class ProcessManager:
         """Inspect children and recover unexpected exits, if restart budget allows."""
         if self._closing:
             return
+        await self._process_one_command()
         async with self._lock:
             for item in self._items.values():
                 process = item.process
@@ -200,6 +203,29 @@ class ProcessManager:
             raise
         finally:
             await self.close()
+
+    async def _process_one_command(self) -> None:
+        command = await self._commands.claim_next()
+        if command is None:
+            return
+
+        command_id = command["id"]
+        try:
+            action = command["action"]
+            process_name = command["process_name"]
+            if action == "start":
+                await self.start(process_name)
+            elif action == "stop":
+                await self.stop(process_name)
+            elif action == "restart":
+                await self.restart(process_name)
+            else:
+                raise ValueError(f"Unsupported queued action: {action}")
+        except Exception as exc:
+            logger.exception("Supervisor command %s failed", command_id)
+            await self._commands.finish(command_id, error=str(exc))
+        else:
+            await self._commands.finish(command_id)
 
     async def _spawn(self, item: _ManagedProcess, *, is_restart: bool) -> None:
         process = item.process
