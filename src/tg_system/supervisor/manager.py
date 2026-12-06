@@ -163,8 +163,9 @@ class ProcessManager:
             await self._process_one_command()
         except Exception:
             logger.exception("Could not read or process a supervisor command")
-        async with self._lock:
-            for item in self._items.values():
+        for item in self._items.values():
+            should_restart = False
+            async with self._lock:
                 process = item.process
                 if process is None or process.returncode is None:
                     continue
@@ -192,14 +193,31 @@ class ProcessManager:
                     continue
 
                 item.restart_times.append(now)
-                if self._restart_delay:
-                    await asyncio.sleep(self._restart_delay)
-                try:
-                    await self._spawn(item, is_restart=True)
-                except (OSError, RuntimeError) as exc:
-                    item.state = "failed"
-                    item.last_error = str(exc)
-                    logger.exception("Could not restart process %s", item.definition.name)
+                should_restart = True
+
+            # Do not hold the manager lock during backoff: Admin stop/start commands
+            # must remain responsive while a crashed child waits for auto-restart.
+            if should_restart and self._restart_delay:
+                await asyncio.sleep(self._restart_delay)
+
+            if should_restart:
+                async with self._lock:
+                    # An explicit Admin action may have stopped or restarted this bot
+                    # while the monitor was waiting through the backoff period.
+                    if (
+                        self._closing
+                        or item.state != "restarting"
+                        or item.process is not None
+                    ):
+                        continue
+                    try:
+                        await self._spawn(item, is_restart=True)
+                    except (OSError, RuntimeError) as exc:
+                        item.state = "failed"
+                        item.last_error = str(exc)
+                        logger.exception(
+                            "Could not restart process %s", item.definition.name
+                        )
 
     async def run_monitor(self, interval: float = 1.0) -> None:
         """Run the monitor until cancelled or close() is called."""
