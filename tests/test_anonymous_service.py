@@ -1,5 +1,6 @@
 """Tests for Anonymous Bot rate limiting and reply mapping."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -102,3 +103,20 @@ async def test_empty_and_overlong_messages_are_rejected(database) -> None:
     service = await add_participants(database, 101)
     assert (await service.prepare_message(101, "   "))["status"] == "empty"
     assert (await service.prepare_message(101, "x" * 4097))["status"] == "too_long"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_messages_cannot_bypass_rate_limit(database) -> None:
+    clock = Clock()
+    await add_participants(database, 101, 202)
+    service = AnonymousService(database, now=clock)
+
+    results = await asyncio.gather(
+        service.prepare_message(101, "first"),
+        service.prepare_message(101, "second"),
+    )
+
+    assert sorted(result["status"] for result in results) == [
+        "accepted",
+        "rate_limited",
+    ]
