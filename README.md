@@ -77,7 +77,7 @@ Required environment variables:
 
 Available commands include process control, whitelist management for Anonymous/CAPTCHA,
 global and per-bot blocks, CAPTCHA scores, activity statistics, host metrics, and
-verified SQLite backup creation.
+verified SQLite backup creation and offline restore.
 
 The Admin Bot must be started separately from the Supervisor:
 
@@ -144,6 +144,20 @@ docker compose down
 ```
 
 The named volume `tg_system_data` stores the SQLite database. Do not use `docker compose down -v` unless you intentionally want to delete that volume and its data.
+
+### Verified offline database restore
+
+The Admin Bot creates consistent, integrity-checked backups with `/backup`. Restore is intentionally an offline CLI operation: replacing a database file while any bot or Supervisor still has it open can cause processes to keep writing to an old file handle.
+
+1. Stop the stack cleanly: `docker compose down` (do not add `-v`).
+2. Copy the desired backup into a location accessible to the host.
+3. Restore using the same `.env` database path:
+   ```bash
+   python -m tg_system.core.restore_backup --backup ./backups/tg_system_backup.sqlite3 --confirm RESTORE
+   ```
+4. Check the printed pre-restore safety-copy path, then start the stack: `docker compose up -d`.
+
+The restore utility validates SQLite integrity and the supported schema version before replacing anything. If a database already exists, it first creates a timestamped `.pre-restore-*.sqlite3` safety copy. A failed validation leaves the configured database untouched. For Docker deployments, perform the restore from the host with the project environment installed and `TG_SYSTEM_DATABASE_PATH` set to the extracted database file path, or use an equivalent maintenance container with the named volume mounted and every application container stopped.
 
 ### llama.cpp connection from Docker
 
