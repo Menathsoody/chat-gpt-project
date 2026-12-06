@@ -235,6 +235,10 @@ class ProcessManager:
             process.terminate()
         except ProcessLookupError:
             pass
+        except OSError as exc:
+            item.state = "failed"
+            item.last_error = f"Could not terminate process: {exc}"
+            return self._snapshot(item)
         try:
             await asyncio.wait_for(process.wait(), timeout=self._stop_timeout)
         except TimeoutError:
@@ -245,7 +249,20 @@ class ProcessManager:
                 process.kill()
             except ProcessLookupError:
                 pass
-            await process.wait()
+            except OSError as exc:
+                item.state = "failed"
+                item.last_error = f"Could not kill process: {exc}"
+                return self._snapshot(item)
+            try:
+                await process.wait()
+            except OSError as exc:
+                item.state = "failed"
+                item.last_error = f"Could not wait for process termination: {exc}"
+                return self._snapshot(item)
+        except OSError as exc:
+            item.state = "failed"
+            item.last_error = f"Could not wait for process termination: {exc}"
+            return self._snapshot(item)
         except asyncio.CancelledError:
             # Do not abandon a live child when shutdown is interrupted.
             try:
