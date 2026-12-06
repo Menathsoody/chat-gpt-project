@@ -206,45 +206,53 @@ class CaptchaService:
             }
 
     async def expire_due(self, limit: int = 100) -> list[dict[str, int | None]]:
-        """Close a bounded batch of expired challenges and return notification targets."""
+        """Close a bounded batch atomically and return eligible notification targets."""
         if not 1 <= limit <= 1000:
             raise ValueError("CAPTCHA expiry batch limit must be between 1 and 1000")
         now = self._now()
         now_text = self._iso(now)
-        rows = await self._database.fetch_all(
-            """SELECT s.telegram_id, s.task_message_id, s.task_expires_at,
-                      CASE WHEN EXISTS (
-                          SELECT 1 FROM whitelist_entries AS w
-                          WHERE w.telegram_id = s.telegram_id AND w.bot_name = 'captcha'
-                      ) AND NOT EXISTS (
-                          SELECT 1 FROM user_blocks AS b
-                          WHERE b.telegram_id = s.telegram_id
-                            AND (b.bot_name IS NULL OR b.bot_name = 'captcha')
-                            AND (b.expires_at IS NULL OR b.expires_at > ?)
-                      ) THEN 1 ELSE 0 END AS can_notify
-               FROM captcha_state AS s
-               WHERE s.task_status = 'active' AND s.task_expires_at <= ?
-               ORDER BY s.task_expires_at, s.telegram_id LIMIT ?""",
-            (now_text, now_text, limit),
-        )
         expired: list[dict[str, int | None]] = []
-        for row in rows:
-            telegram_id = int(row["telegram_id"])
-            async with self._database.transaction() as connection:
-                next_at = self._iso(self._now() + self._interval())
+
+        # Read eligibility and close each task under one write transaction. This
+        # prevents a concurrent block/whitelist change from racing notification
+        # eligibility between the initial SELECT and the state transition.
+        async with self._database.transaction() as connection:
+            cursor = await connection.execute(
+                """SELECT s.telegram_id, s.task_message_id, s.task_expires_at,
+                          CASE WHEN EXISTS (
+                              SELECT 1 FROM whitelist_entries AS w
+                              WHERE w.telegram_id = s.telegram_id
+                                AND w.bot_name = 'captcha'
+                          ) AND NOT EXISTS (
+                              SELECT 1 FROM user_blocks AS b
+                              WHERE b.telegram_id = s.telegram_id
+                                AND (b.bot_name IS NULL OR b.bot_name = 'captcha')
+                                AND (b.expires_at IS NULL OR b.expires_at > ?)
+                          ) THEN 1 ELSE 0 END AS can_notify
+                   FROM captcha_state AS s
+                   WHERE s.task_status = 'active' AND s.task_expires_at <= ?
+                   ORDER BY s.task_expires_at, s.telegram_id LIMIT ?""",
+                (now_text, now_text, limit),
+            )
+            rows = await cursor.fetchall()
+            await cursor.close()
+
+            for row in rows:
+                telegram_id = int(row["telegram_id"])
+                next_at = self._iso(now + self._interval())
                 closed = await self._close_task(
                     connection,
                     telegram_id,
                     next_at,
-                    self._now(),
+                    now,
                     expected_expiry=str(row["task_expires_at"]),
-                    expired_at=self._iso(now),
+                    expired_at=now_text,
                 )
-            if closed and row["task_message_id"] is not None and row["can_notify"]:
-                expired.append({
-                    "telegram_id": telegram_id,
-                    "message_id": int(row["task_message_id"]),
-                })
+                if closed and row["task_message_id"] is not None and row["can_notify"]:
+                    expired.append({
+                        "telegram_id": telegram_id,
+                        "message_id": int(row["task_message_id"]),
+                    })
         return expired
 
     async def defer_failed_delivery(
