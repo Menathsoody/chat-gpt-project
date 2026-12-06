@@ -110,7 +110,8 @@ def _resolve_round(state: dict[str, Any], rng: random.Random) -> None:
         while bot["health"] > 0 and hand_total(bot["cards"]) < 17:
             bot["cards"].append(_draw(state, rng))
 
-    participants = [state["player"], *state["bots"]]
+    living_bots = [bot for bot in state["bots"] if bot["health"] > 0]
+    participants = [state["player"], *living_bots]
     totals = [hand_total(person["cards"]) for person in participants]
     multiplier = min(3, 1 + (state["round"] - 1) // 3)
     losses = calculate_damage(totals, multiplier)
@@ -125,8 +126,8 @@ def _resolve_round(state: dict[str, Any], rng: random.Random) -> None:
         "multiplier": multiplier,
         "player_loss": player_loss,
         "scores": [
-            {"name": "Ты" if index == 0 else state["bots"][index - 1]["name"],
-             "total": hand_total(person["cards"]), "loss": losses[index],
+            {"name": "Ты" if index == 0 else living_bots[index - 1]["name"],
+             "total": totals[index], "loss": losses[index],
              "health": person["health"]}
             for index, person in enumerate(participants)
         ],
