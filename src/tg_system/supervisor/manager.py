@@ -247,7 +247,8 @@ class ProcessManager:
         async with self._lock:
             process = item.process
             if process is not None and process.returncode is not None:
-                item.process = None
+                # Keep the handle until monitor_once() can clean up any tracked
+                # descendants before deciding whether to restart the bot.
                 if item.state == "running":
                     item.state = "stopped"
             return self._snapshot(item)
