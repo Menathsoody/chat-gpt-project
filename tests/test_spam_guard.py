@@ -137,3 +137,18 @@ async def test_unauthorized_anonymous_sender_is_still_rate_limited(database) -> 
         (60606,),
     )
     assert row["total"] == 1
+
+
+
+@pytest.mark.asyncio
+async def test_future_dated_events_do_not_trigger_spam_block(database) -> None:
+    clock = Clock()
+    await AccessService(database).ensure_user(70707)
+    await database.execute(
+        """INSERT INTO spam_events (telegram_id, bot_name, received_at)
+           VALUES (?, 'companion', ?)""",
+        (70707, (clock() + timedelta(seconds=1)).isoformat()),
+    )
+    guard = SpamGuard(database, now=clock, message_limit=2)
+
+    assert await guard.check(70707, "companion") == "allowed"
