@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     anonymous_bot_token: str | None = None
     captcha_bot_token: str | None = None
     database_path: Path = Path("data/tg_system.sqlite3")
+    backup_directory: Path = Path("backups")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     sqlite_busy_timeout_ms: int = Field(default=5000, ge=0, le=120000)
     supervisor_poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
