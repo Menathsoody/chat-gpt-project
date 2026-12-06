@@ -4,11 +4,11 @@ Stop every application process that can access the database before running this 
 """
 
 import argparse
-from contextlib import closing
 import logging
 import os
 import sqlite3
 import tempfile
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
