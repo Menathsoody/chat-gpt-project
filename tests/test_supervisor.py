@@ -737,4 +737,5 @@ def test_child_environment_passes_only_blackjack_token_to_blackjack(database, mo
     monkeypatch.setenv("TG_SYSTEM_COMPANION_BOT_TOKEN", "companion-secret")
     environment = ProcessManager._child_environment(default_registry()["blackjack"])
     assert environment["TG_SYSTEM_BLACKJACK_BOT_TOKEN"] == "blackjack-secret"
+    assert environment["TG_SYSTEM_OWNER_TELEGRAM_ID"] == "12345"
     assert "TG_SYSTEM_COMPANION_BOT_TOKEN" not in environment
