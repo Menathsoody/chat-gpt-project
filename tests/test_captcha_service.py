@@ -166,7 +166,9 @@ async def test_expired_undelivered_challenge_is_closed_without_notice(database):
     assert await service.activate_due(88888) is not None
     clock.advance(minutes=31)
 
-    assert await service.expire_due() == []
+    assert await service.expire_due() == [
+        {"telegram_id": 88888, "message_id": None}
+    ]
     state = await database.fetch_one(
         "SELECT task_status FROM captcha_state WHERE telegram_id = ?", (88888,)
     )
