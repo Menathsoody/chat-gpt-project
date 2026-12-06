@@ -61,7 +61,7 @@ class CompanionService:
         self._queue: asyncio.Queue[_Request] = asyncio.Queue(maxsize=queue_maxsize)
         self._worker_count = worker_count
         self._workers: list[asyncio.Task[None]] = []
-        self._user_locks: dict[int, asyncio.Lock] = {}
+        self._user_locks: dict[int, tuple[asyncio.Lock, int]] = {}
         self._closing = False
 
     async def start(self) -> None:
@@ -109,18 +109,40 @@ class CompanionService:
             raise PermissionError("Access to AI Companion is blocked")
         await self._access.ensure_user(telegram_id)
 
-        lock = self._user_locks.setdefault(telegram_id, asyncio.Lock())
-        async with lock:
-            # Shutdown may begin while this request waits for the per-user lock.
-            # Never enqueue behind worker sentinels: no worker would resolve its future.
-            if self._closing or not self._workers:
-                raise RuntimeError("AI Companion is not accepting requests")
-            future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-            try:
-                self._queue.put_nowait(_Request(telegram_id, text.strip(), future))
-            except asyncio.QueueFull as exc:
-                raise QueueFullError("AI Companion queue is full") from exc
-            return await future
+        lock = self._acquire_user_lock(telegram_id)
+        try:
+            async with lock:
+                if self._closing or not self._workers:
+                    raise RuntimeError("AI Companion is not accepting requests")
+                future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+                try:
+                    self._queue.put_nowait(_Request(telegram_id, text.strip(), future))
+                except asyncio.QueueFull as exc:
+                    raise QueueFullError("AI Companion queue is full") from exc
+                return await future
+        finally:
+            self._release_user_lock(telegram_id, lock)
+
+    def _acquire_user_lock(self, telegram_id: int) -> asyncio.Lock:
+        """Get a per-user lock and count this holder/waiter without an await gap."""
+        entry = self._user_locks.get(telegram_id)
+        if entry is None:
+            lock = asyncio.Lock()
+            self._user_locks[telegram_id] = (lock, 1)
+            return lock
+        lock, users = entry
+        self._user_locks[telegram_id] = (lock, users + 1)
+        return lock
+
+    def _release_user_lock(self, telegram_id: int, lock: asyncio.Lock) -> None:
+        """Drop an unused per-user lock after its final holder/waiter exits."""
+        entry = self._user_locks.get(telegram_id)
+        if entry is None or entry[0] is not lock:
+            return
+        if entry[1] == 1:
+            self._user_locks.pop(telegram_id, None)
+        else:
+            self._user_locks[telegram_id] = (lock, entry[1] - 1)
 
     async def _worker(self, worker_id: int) -> None:
         while True:
