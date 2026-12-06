@@ -32,7 +32,7 @@ class SpamGuard:
         self._block_duration = block_duration
 
     async def check(self, telegram_id: int, bot_name: str) -> SpamStatus:
-        """Count an authorized user's message and block both protected bots at threshold."""
+        """Count an incoming user's message and block both protected bots at threshold."""
         if isinstance(telegram_id, bool) or telegram_id <= 0:
             raise ValueError("telegram_id must be a positive integer")
         if bot_name not in PROTECTED_BOTS:
@@ -73,17 +73,6 @@ class SpamGuard:
             await cursor.close()
             if manually_blocked:
                 return "forbidden"
-
-            if bot_name == "anonymous":
-                cursor = await connection.execute(
-                    """SELECT 1 FROM whitelist_entries
-                       WHERE telegram_id = ? AND bot_name = 'anonymous' LIMIT 1""",
-                    (telegram_id,),
-                )
-                whitelisted = await cursor.fetchone() is not None
-                await cursor.close()
-                if not whitelisted:
-                    return "forbidden"
 
             await connection.execute(
                 """INSERT INTO users (telegram_id, created_at, updated_at)
