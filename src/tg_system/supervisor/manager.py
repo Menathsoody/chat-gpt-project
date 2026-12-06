@@ -249,8 +249,7 @@ class ProcessManager:
             cwd=os.fspath(self._project_root),
             env=os.environ.copy(),
             stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
+            # Inherit the supervisor's streams so container logs include child logs.
         )
         item.process = child
         item.state = "running"
