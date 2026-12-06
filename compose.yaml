@@ -19,7 +19,7 @@ services:
       - "host.docker.internal:host-gateway"
     init: true
     restart: unless-stopped
-    stop_grace_period: 45s
+    stop_grace_period: 90s
     security_opt:
       - no-new-privileges:true
     cap_drop:
