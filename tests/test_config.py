@@ -80,3 +80,20 @@ def test_supervisor_child_does_not_reload_shared_dotenv(tmp_path, monkeypatch):
         assert get_settings().companion_bot_token is None
     finally:
         get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "ftp://example.com",
+        "http://",
+        "http://example.com:invalid",
+        "http://user:password@example.com",
+        "http://example.com/path?token=value",
+        "http://example.com/#fragment",
+        "http://example .com",
+    ],
+)
+def test_invalid_companion_api_urls_are_rejected(url):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, companion_api_base_url=url)
