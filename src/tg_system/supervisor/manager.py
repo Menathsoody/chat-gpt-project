@@ -190,6 +190,9 @@ class ProcessManager:
         """Start a process while the manager lock is held."""
         if item.process is not None and item.process.returncode is None:
             return self._snapshot(item)
+        if item.process is not None:
+            item.process = None
+            await self._terminate_descendants(item)
         item.restart_times.clear()
         await self._spawn(item, is_restart=False)
         return self._snapshot(item)
