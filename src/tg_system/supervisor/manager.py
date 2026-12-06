@@ -303,6 +303,9 @@ class ProcessManager:
         if self._closing:
             return
         try:
+            # Recover commands left in "processing" after a transient database
+            # failure, not only after a full Supervisor restart.
+            await self._commands.recover_inflight()
             await self._process_one_command()
         except Exception:
             logger.exception("Could not read or process a supervisor command")
@@ -377,7 +380,6 @@ class ProcessManager:
         if interval <= 0:
             raise ValueError("Monitor interval must be positive")
         try:
-            await self._commands.recover_inflight()
             while not self._closing:
                 await self.monitor_once()
                 await asyncio.sleep(interval)
