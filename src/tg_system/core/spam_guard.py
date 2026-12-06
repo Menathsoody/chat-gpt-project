@@ -38,15 +38,17 @@ class SpamGuard:
         if bot_name not in PROTECTED_BOTS:
             raise ValueError("Spam guard is enabled only for Companion and Anonymous")
 
-        now = self._now()
-        if now.tzinfo is None:
-            raise ValueError("Spam guard clock must return timezone-aware datetimes")
-        now = now.astimezone(UTC)
-        now_text = now.isoformat()
-        cutoff_text = (now - self._window).isoformat()
-        expires_text = (now + self._block_duration).isoformat()
-
         async with self._database.transaction() as connection:
+            # Read the clock only after acquiring SQLite's write lock so lock
+            # contention cannot turn an expired burst into a false positive.
+            now = self._now()
+            if now.tzinfo is None:
+                raise ValueError("Spam guard clock must return timezone-aware datetimes")
+            now = now.astimezone(UTC)
+            now_text = now.isoformat()
+            cutoff_text = (now - self._window).isoformat()
+            expires_text = (now + self._block_duration).isoformat()
+
             cursor = await connection.execute(
                 """SELECT 1 FROM user_blocks
                    WHERE telegram_id = ? AND bot_name = ? AND reason = ?
