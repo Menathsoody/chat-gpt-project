@@ -10,7 +10,7 @@ from tg_system.supervisor.lock import (
     SupervisorAlreadyRunningError,
     SupervisorInstanceLock,
 )
-from tg_system.supervisor.manager import ProcessManager
+from tg_system.supervisor.manager import ProcessManager, _terminate_tracked_descendants
 from tg_system.supervisor.registry import ProcessDefinition, default_registry
 
 
@@ -359,4 +359,132 @@ async def test_cancelled_stop_kills_child_and_clears_manager_state(database):
     assert item.process is None
     assert item.expected_stop is False
     assert item.state == "stopped"
+    await manager.close()
+
+
+
+def test_tracked_descendant_cleanup_checks_process_creation_time(monkeypatch) -> None:
+    class FakeProcess:
+        def __init__(self, pid: int, created: float) -> None:
+            self.pid = pid
+            self.created = created
+            self.terminated = False
+            self.killed = False
+
+        def create_time(self) -> float:
+            return self.created
+
+        def terminate(self) -> None:
+            self.terminated = True
+
+        def kill(self) -> None:
+            self.killed = True
+
+    matching = FakeProcess(111, 100.0)
+    reused_pid = FakeProcess(222, 200.0)
+    processes = {111: matching, 222: reused_pid}
+    wait_calls = 0
+
+    monkeypatch.setattr(
+        "tg_system.supervisor.manager.psutil.Process",
+        lambda pid: processes[pid],
+    )
+
+    def wait_procs(active, timeout):
+        nonlocal wait_calls
+        wait_calls += 1
+        if wait_calls == 1:
+            return [], active
+        return active, []
+
+    monkeypatch.setattr(
+        "tg_system.supervisor.manager.psutil.wait_procs", wait_procs
+    )
+
+    _terminate_tracked_descendants({111: 100.0, 222: 50.0})
+
+    assert matching.terminated
+    assert matching.killed
+    assert not reused_pid.terminated
+    assert not reused_pid.killed
+
+
+@pytest.mark.asyncio
+async def test_capture_descendants_records_pid_and_creation_time(database, monkeypatch):
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+    child = type("Child", (), {"pid": 555, "create_time": lambda self: 123.5})()
+    parent = type("Parent", (), {"children": lambda self, recursive: [child]})()
+
+    class RunningProcess:
+        pid = 444
+        returncode = None
+
+    manager._items["companion"].process = RunningProcess()
+    monkeypatch.setattr(
+        "tg_system.supervisor.manager.psutil.Process", lambda _pid: parent
+    )
+
+    manager._capture_descendants(manager._items["companion"])
+
+    assert manager._items["companion"].descendants == {555: 123.5}
+    await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_manual_start_cleans_tracked_descendants_before_spawning(
+    database, monkeypatch
+):
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+    item = manager._items["captcha"]
+
+    class ExitedProcess:
+        pid = 100
+        returncode = 1
+
+    class RunningProcess:
+        pid = 200
+        returncode = None
+
+    item.process = ExitedProcess()
+    item.descendants = {300: 12.5}
+    calls = []
+
+    async def cleanup(target):
+        calls.append(dict(target.descendants))
+        target.descendants.clear()
+
+    async def spawn(target, *, is_restart):
+        assert not is_restart
+        target.process = RunningProcess()
+        target.state = "running"
+
+    monkeypatch.setattr(manager, "_terminate_descendants", cleanup)
+    monkeypatch.setattr(manager, "_spawn", spawn)
+
+    result = await manager.start("captcha")
+
+    assert calls == [{300: 12.5}]
+    assert item.descendants == {}
+    assert result.pid == 200
+    await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_status_keeps_exited_process_handle_for_monitor_cleanup(database):
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+
+    class ExitedProcess:
+        pid = 100
+        returncode = 1
+
+    process = ExitedProcess()
+    item = manager._items["captcha"]
+    item.process = process
+    item.state = "running"
+
+    snapshot = await manager.status("captcha")
+
+    assert snapshot.state == "stopped"
+    assert snapshot.pid is None
+    assert item.process is process
     await manager.close()
