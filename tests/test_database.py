@@ -1,6 +1,7 @@
 """Tests for database initialization and transaction behavior."""
 
 import asyncio
+import aiosqlite
 import os
 import sqlite3
 import stat
@@ -180,3 +181,59 @@ async def test_database_open_rejects_symlink_path(database, tmp_path) -> None:
     linked_database = Database(link)
     with pytest.raises(RuntimeError, match="must not be a symlink"):
         await linked_database.open()
+
+
+
+@pytest.mark.asyncio
+async def test_transaction_preserves_original_error_when_rollback_fails(
+    database, monkeypatch
+):
+    async def fail_rollback(_self):
+        raise RuntimeError("rollback failed")
+
+    monkeypatch.setattr(aiosqlite.Connection, "rollback", fail_rollback)
+
+    with pytest.raises(ValueError, match="original transaction failure"):
+        async with database.transaction():
+            raise ValueError("original transaction failure")
+
+
+@pytest.mark.asyncio
+async def test_execute_preserves_sql_error_when_rollback_fails(database, monkeypatch):
+    await database.execute(
+        """INSERT INTO users (telegram_id, created_at, updated_at)
+           VALUES (?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')""",
+        (13579,),
+    )
+
+    async def fail_rollback(_self):
+        raise RuntimeError("rollback failed")
+
+    monkeypatch.setattr(aiosqlite.Connection, "rollback", fail_rollback)
+
+    with pytest.raises(sqlite3.IntegrityError):
+        await database.execute(
+            """INSERT INTO users (telegram_id, created_at, updated_at)
+               VALUES (?, '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')""",
+            (13579,),
+        )
+
+
+@pytest.mark.asyncio
+async def test_migration_preserves_original_error_when_rollback_fails(
+    database, monkeypatch
+):
+    import tg_system.core.database as database_module
+
+    async def fail_rollback(_self):
+        raise RuntimeError("rollback failed")
+
+    monkeypatch.setattr(aiosqlite.Connection, "rollback", fail_rollback)
+    monkeypatch.setattr(
+        database_module,
+        "_MIGRATIONS",
+        ((99, ("INVALID MIGRATION SQL",)),),
+    )
+
+    with pytest.raises(sqlite3.OperationalError, match="syntax error"):
+        await database.apply_migrations()
