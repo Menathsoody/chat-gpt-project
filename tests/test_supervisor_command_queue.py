@@ -5,7 +5,6 @@ import asyncio
 import pytest
 
 from tg_system.core.database import Database
-
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 from tg_system.supervisor.registry import default_registry
 
