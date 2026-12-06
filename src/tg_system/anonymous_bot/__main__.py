@@ -32,6 +32,7 @@ async def _run() -> None:
     try:
         await instance_lock.acquire(wait=parent_guard_task is not None)
         await database.open()
+        await activity.recover_stale_sessions()
         bot = Bot(token=settings.anonymous_bot_token)
         dispatcher = Dispatcher()
         dispatcher.include_router(build_router(database, AnonymousService(database), activity))
