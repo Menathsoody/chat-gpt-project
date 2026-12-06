@@ -266,7 +266,7 @@ async def test_expire_due_does_not_close_replacement_challenge(database, monkeyp
     async def fetch_then_replace(query, parameters=()):
         nonlocal replaced
         rows = await original_fetch_all(query, parameters)
-        if "SELECT telegram_id, task_message_id, task_expires_at" in query and not replaced:
+        if "SELECT s.telegram_id, s.task_message_id, s.task_expires_at" in query and not replaced:
             replaced = True
             future_expiry = (clock() + timedelta(minutes=30)).isoformat()
             await database.execute(
