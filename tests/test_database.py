@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import sqlite3
 import stat
 
 import pytest
@@ -86,3 +87,51 @@ async def test_database_and_wal_files_are_owner_only_on_posix(database):
     for path in candidates:
         if path.exists():
             assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+
+@pytest.mark.asyncio
+async def test_execute_rolls_back_when_commit_fails(database):
+    await database.execute(
+        """CREATE TABLE deferred_children (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL
+                REFERENCES users(telegram_id) DEFERRABLE INITIALLY DEFERRED
+        )"""
+    )
+
+    with pytest.raises(sqlite3.IntegrityError):
+        await database.execute(
+            "INSERT INTO deferred_children (id, user_id) VALUES (1, 123456)"
+        )
+
+    assert not database._connection.in_transaction
+    row = await database.fetch_one("SELECT id FROM deferred_children WHERE id = 1")
+    assert row is None
+
+    await database.execute(
+        """INSERT INTO users (telegram_id, created_at, updated_at)
+        VALUES (?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')""",
+        (123456,),
+    )
+
+
+@pytest.mark.asyncio
+async def test_transaction_rolls_back_when_commit_fails(database):
+    await database.execute(
+        """CREATE TABLE deferred_children (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL
+                REFERENCES users(telegram_id) DEFERRABLE INITIALLY DEFERRED
+        )"""
+    )
+
+    with pytest.raises(sqlite3.IntegrityError):
+        async with database.transaction() as connection:
+            await connection.execute(
+                "INSERT INTO deferred_children (id, user_id) VALUES (1, 654321)"
+            )
+
+    assert not database._connection.in_transaction
+    row = await database.fetch_one("SELECT id FROM deferred_children WHERE id = 1")
+    assert row is None
