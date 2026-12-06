@@ -1,9 +1,12 @@
 """Tests for safe llama.cpp server command construction."""
 
+import asyncio
+import signal
 from pathlib import Path
 
 import pytest
 
+from tg_system.ai_companion.__main__ import _install_sigterm_handler
 from tg_system.ai_companion.runtime import LlamaServerRuntime, LlamaServerRuntimeError
 
 
@@ -74,3 +77,23 @@ async def test_stop_handles_server_exit_between_check_and_terminate(tmp_path):
     await runtime.stop()
 
     assert runtime._process is None
+
+
+
+@pytest.mark.asyncio
+async def test_sigterm_handler_cancels_companion_main_task(monkeypatch):
+    loop = asyncio.get_running_loop()
+    task = asyncio.create_task(asyncio.sleep(10))
+    registered = []
+    monkeypatch.setattr(
+        loop,
+        "add_signal_handler",
+        lambda signum, callback: registered.append((signum, callback)),
+    )
+
+    _install_sigterm_handler(loop, task)
+
+    assert registered[0][0] == signal.SIGTERM
+    registered[0][1]()
+    with pytest.raises(asyncio.CancelledError):
+        await task
