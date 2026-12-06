@@ -368,7 +368,7 @@ SQLite — начальный вариант. Все процессы испол
 
 Добавлено отдельное приложение `python -m tg_system.captcha_bot` с асинхронным Telegram polling и одним общим планировщиком. Пользователь допускается только при наличии CAPTCHA-whitelist и отсутствии активной блокировки. После первого `/start` создаётся индивидуальный график; первый и последующие интервалы выбираются случайно в диапазоне 5–8 часов. Задание активно 30 минут, допускает неограниченные попытки, а успешный ответ атомарно закрывает задание и увеличивает счёт ровно на один балл.
 
-Миграция №4 добавляет `captcha_state` для следующего запуска, активного числа, срока действия и ID сообщения задания. Баллы остаются в `captcha_scores`. Состояние восстанавливается из SQLite после перезапуска. Ошибка доставки не засчитывается как выданное задание: задача возвращается в ожидание с короткой задержкой повторной отправки. Планировщик ограничивает выборку 100 участниками за цикл.
+Миграция №4 добавляет `captcha_state` для следующего запуска, активного числа, срока действия и ID сообщения задания. Баллы остаются в `captcha_scores`. Состояние восстанавливается из SQLite после перезапуска. Ошибка доставки не засчитывается как выданное задание: задача возвращается в ожидание с короткой задержкой повторной отправки. Планировщик ограничивает выдачу новых заданий 100 участниками за цикл и закрывает не более 100 истёкших заданий за один проход; оба batch size валидируются и могут быть настроены вызовом сервиса.
 
 Проверки добавлены в `tests/test_captcha_service.py`: расписание, повторная активация, неправильный/правильный ответ, защита от повторного начисления, истечение срока и отказ в регистрации без whitelist. До завершения GitHub Actions эти тесты считаются добавленными, но не подтверждёнными.
 
@@ -404,7 +404,7 @@ Migration №6 creates `companion_messages`. Each row is linked to a Telegram us
 
 The system prompt is read for every generation, so a file edit affects both new and existing user conversations. The client formats messages with llama.cpp `/apply-template`, counts the resulting prompt with `/tokenize`, and calls `/v1/chat/completions`. The llama.cpp server remains a separate external process; Companion does not load a model in its Telegram process.
 
-Queue capacity, worker count, context size, output-token budget, sampling settings, API timeout, model alias, API URL, and prompt path are configurable through `TG_SYSTEM_COMPANION_*`. The default worker count is one to avoid saturating a single local GPU; concurrency can be raised only when the model server and hardware support it.
+Queue capacity, worker count, context size, output-token budget, sampling settings, API timeout, model alias, API URL, and prompt path are configurable through `TG_SYSTEM_COMPANION_*`. Admission is bounded across queued requests, active workers, and requests waiting for a per-user lock, so same-user waiters cannot bypass the global capacity. Requests over capacity are rejected immediately. The default worker count is one to avoid saturating a single local GPU; concurrency can be raised only when the model server and hardware support it.
 
 ### AI Companion verification boundaries
 
