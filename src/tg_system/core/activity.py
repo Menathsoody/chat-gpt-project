@@ -1,7 +1,9 @@
 """Debounced user activity session tracking shared by bot processes."""
 
 import asyncio
+import time
 from collections import OrderedDict
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from tg_system.core.database import Database
@@ -19,6 +21,7 @@ class ActivityTracker:
         bot_name: str,
         *,
         heartbeat_seconds: int = 300,
+        monotonic: Callable[[], float] | None = None,
     ) -> None:
         if bot_name not in SUPPORTED_BOTS:
             raise ValueError("Unsupported activity bot")
@@ -27,7 +30,8 @@ class ActivityTracker:
         self._database = database
         self._bot_name = bot_name
         self._heartbeat = timedelta(seconds=heartbeat_seconds)
-        self._last_persisted: OrderedDict[int, datetime] = OrderedDict()
+        self._monotonic = monotonic or time.monotonic
+        self._last_persisted: OrderedDict[int, float] = OrderedDict()
         self._lock = asyncio.Lock()
 
     async def touch(self, telegram_id: int) -> None:
@@ -35,9 +39,13 @@ class ActivityTracker:
         if telegram_id <= 0:
             raise ValueError("telegram_id must be positive")
         now = datetime.now(UTC)
+        monotonic_now = self._monotonic()
         async with self._lock:
             previous = self._last_persisted.get(telegram_id)
-            if previous is not None and now - previous < self._heartbeat:
+            if (
+                previous is not None
+                and monotonic_now - previous < self._heartbeat.total_seconds()
+            ):
                 self._last_persisted.move_to_end(telegram_id)
                 return
 
@@ -71,7 +79,7 @@ class ActivityTracker:
                            WHERE id = ?""",
                         (stamp, int(row["id"])),
                     )
-            self._last_persisted[telegram_id] = now
+            self._last_persisted[telegram_id] = monotonic_now
             self._last_persisted.move_to_end(telegram_id)
             while len(self._last_persisted) > _MAX_ACTIVITY_CACHE_ENTRIES:
                 self._last_persisted.popitem(last=False)
