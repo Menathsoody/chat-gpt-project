@@ -8,6 +8,7 @@ from aiogram import Bot, Dispatcher
 from tg_system.anonymous_bot.handlers import build_router
 from tg_system.anonymous_bot.service import AnonymousService
 from tg_system.core.activity import ActivityTracker
+from tg_system.core.bot_lock import BotAlreadyRunningError, BotInstanceLock
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
@@ -24,10 +25,12 @@ async def _run() -> None:
 
     configure_logging(settings.log_level)
     database = Database(settings.database_path, settings.sqlite_busy_timeout_ms)
+    instance_lock = BotInstanceLock(settings.database_path, "anonymous")
     activity = ActivityTracker(database, "anonymous")
     bot: Bot | None = None
     parent_guard_task = start_supervisor_parent_guard()
     try:
+        await instance_lock.acquire(wait=parent_guard_task is not None)
         await database.open()
         bot = Bot(token=settings.anonymous_bot_token)
         dispatcher = Dispatcher()
@@ -37,22 +40,27 @@ async def _run() -> None:
             allowed_updates=dispatcher.resolve_used_update_types(),
         )
     finally:
-        await stop_supervisor_parent_guard(parent_guard_task)
         try:
-            if database.is_open:
-                await activity.close()
-        finally:
+            await stop_supervisor_parent_guard(parent_guard_task)
             try:
-                if bot is not None:
-                    await bot.session.close()
-            finally:
                 if database.is_open:
-                    await database.close()
+                    await activity.close()
+            finally:
+                try:
+                    if bot is not None:
+                        await bot.session.close()
+                finally:
+                    if database.is_open:
+                        await database.close()
+        finally:
+            instance_lock.release()
 
 
 def main() -> None:
     try:
         asyncio.run(_run())
+    except BotAlreadyRunningError as exc:
+        logging.getLogger(__name__).warning("%s", exc)
     except KeyboardInterrupt:
         logging.getLogger(__name__).info("Anonymous Bot stopped")
 
