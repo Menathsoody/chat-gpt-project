@@ -108,3 +108,44 @@ async def test_captcha_closes_database_if_bot_construction_fails(monkeypatch):
 
     assert activity.closed
     assert database.closed
+
+
+@pytest.mark.asyncio
+async def test_companion_cleanup_attempts_all_resources_after_activity_failure():
+    from tg_system.ai_companion import __main__ as companion_main
+
+    closed = []
+
+    class Resource:
+        def __init__(self, name, *, fails=False):
+            self.name = name
+            self.fails = fails
+
+        async def close(self):
+            closed.append(self.name)
+            if self.fails:
+                raise RuntimeError(f"{self.name} close failed")
+
+    class BotResource:
+        def __init__(self):
+            self.session = Resource("bot")
+
+    class DatabaseResource:
+        is_open = True
+
+        async def close(self):
+            closed.append("database")
+
+    activity = Resource("activity", fails=True)
+    service = Resource("service")
+    client = Resource("client")
+    bot = BotResource()
+    runtime = Resource("runtime")
+    database = DatabaseResource()
+
+    with pytest.raises(RuntimeError, match="activity close failed"):
+        await companion_main._close_resources(
+            activity, service, client, bot, runtime, database
+        )
+
+    assert closed == ["activity", "service", "client", "bot", "runtime", "database"]
