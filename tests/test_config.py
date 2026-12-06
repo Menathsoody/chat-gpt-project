@@ -130,6 +130,7 @@ def test_supervisor_child_does_not_reload_shared_dotenv(tmp_path, monkeypatch):
         "http://example.com:invalid",
         "http://user:password@example.com",
         "http://example.com/path?token=value",
+        "http://example.com/api",
         "http://example.com/#fragment",
         "http://example .com",
     ],
