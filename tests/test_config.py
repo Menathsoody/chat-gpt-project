@@ -41,3 +41,8 @@ def test_managed_companion_accepts_matching_api_address():
         companion_api_base_url="http://127.0.0.1:8081",
     )
     assert settings.companion_server_mode == "managed"
+
+
+def test_backup_directory_is_configurable():
+    settings = Settings(_env_file=None, backup_directory="custom-backups")
+    assert settings.backup_directory.as_posix() == "custom-backups"
