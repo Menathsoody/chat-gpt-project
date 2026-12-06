@@ -1,6 +1,8 @@
 """Tests for per-bot cross-platform singleton locks."""
 
 import asyncio
+import errno
+import os
 
 import pytest
 
@@ -83,3 +85,17 @@ async def test_cancelling_lock_wait_does_not_leave_a_lock_behind(tmp_path):
 def test_bot_name_is_validated(tmp_path):
     with pytest.raises(ValueError, match="unsupported"):
         BotInstanceLock(tmp_path / "db.sqlite3", "../captcha")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX flock error classification")
+def test_unexpected_lock_io_error_is_not_reported_as_contention(tmp_path, monkeypatch):
+    import fcntl
+
+    lock = BotInstanceLock(tmp_path / "data.sqlite3", "captcha")
+
+    def fail_flock(*_args):
+        raise OSError(errno.EIO, "simulated lock I/O failure")
+
+    monkeypatch.setattr(fcntl, "flock", fail_flock)
+    with pytest.raises(OSError, match="simulated lock I/O failure"):
+        lock.try_acquire()
