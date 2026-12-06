@@ -6,10 +6,11 @@ from aiogram.types import Message, ReplyParameters
 
 from tg_system.captcha_bot.service import CaptchaService
 from tg_system.core.access import AccessService
+from tg_system.core.activity import ActivityTracker
 from tg_system.core.database import Database
 
 
-def build_router(database: Database, service: CaptchaService) -> Router:
+def build_router(database: Database, service: CaptchaService, activity: ActivityTracker) -> Router:
     router = Router(name="captcha")
     access = AccessService(database)
 
@@ -20,6 +21,7 @@ def build_router(database: Database, service: CaptchaService) -> Router:
         if not await service.register(message.from_user.id):
             await message.answer("Доступ к боту не разрешён. Обратись к владельцу.")
             return
+        await activity.touch(message.from_user.id)
         await message.answer(
             "Ты подключён к CAPTCHA Challenge. Первое задание придёт автоматически "
             "через случайный интервал от 5 до 8 часов. На каждое задание даётся 30 минут."
@@ -29,6 +31,7 @@ def build_router(database: Database, service: CaptchaService) -> Router:
     async def handle_answer(message: Message) -> None:
         if message.from_user is None or not await access.can_use(message.from_user.id, "captcha"):
             return
+        await activity.touch(message.from_user.id)
         result = await service.answer(message.from_user.id, message.text or "")
         status = result["status"]
         task_message_id = result.get("message_id")
