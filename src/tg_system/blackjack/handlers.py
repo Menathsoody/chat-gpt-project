@@ -165,12 +165,15 @@ def build_router(
             use_item(state, item_index, card_index=card_index)
             if state.get("pending_dice") is not None:
                 state["pending_dice_item"] = item_index
+                await service.save_game(message.from_user.id, state)
+                await activity.touch(message.from_user.id)
                 cards = state["pending_dice"]
                 await message.answer(
                     f"Кости: {cards[0]} или {cards[1]}. Выбери /dice 1 или /dice 2."
                 )
             else:
                 await service.save_game(message.from_user.id, state)
+                await activity.touch(message.from_user.id)
                 await message.answer(render_state(state))
         except ValueError as exc:
             await message.answer(str(exc))
@@ -193,6 +196,7 @@ def build_router(
             )
             state["pending_dice_item"] = None
             await service.save_game(message.from_user.id, state)
+            await activity.touch(message.from_user.id)
             await message.answer(render_state(state))
         except ValueError as exc:
             await message.answer(str(exc))
