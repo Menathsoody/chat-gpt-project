@@ -4,8 +4,8 @@ import sqlite3
 
 import pytest
 
-from tg_system.core.database import _MIGRATIONS
 from tg_system.core.bot_lock import BotInstanceLock
+from tg_system.core.database import _MIGRATIONS
 from tg_system.core.restore_backup import restore_database
 from tg_system.supervisor.lock import SupervisorInstanceLock
 
