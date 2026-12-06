@@ -143,3 +143,12 @@ async def test_active_challenge_without_delivery_is_retried_after_restart(databa
 
     assert recovered == original
     assert await restarted_service.score(77777) == 0
+
+
+@pytest.mark.asyncio
+async def test_due_user_batch_limit_is_validated(database):
+    service = CaptchaService(database)
+    with pytest.raises(ValueError, match="batch limit"):
+        await service.due_user_ids(0)
+    with pytest.raises(ValueError, match="batch limit"):
+        await service.due_user_ids(1001)
