@@ -54,3 +54,23 @@ def test_managed_mode_rejects_missing_executable(tmp_path):
     model.write_bytes(b"test")
     with pytest.raises(LlamaServerRuntimeError, match="executable was not found"):
         make_runtime(model, str(tmp_path / "not-installed")).build_command()
+
+
+@pytest.mark.asyncio
+async def test_stop_handles_server_exit_between_check_and_terminate(tmp_path):
+    runtime = make_runtime(None, "llama-server")
+
+    class ExitedProcess:
+        returncode = None
+
+        def terminate(self):
+            raise ProcessLookupError
+
+        async def wait(self):
+            self.returncode = 0
+            return 0
+
+    runtime._process = ExitedProcess()
+    await runtime.stop()
+
+    assert runtime._process is None
