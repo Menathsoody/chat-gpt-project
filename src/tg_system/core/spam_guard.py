@@ -91,8 +91,8 @@ class SpamGuard:
             )
             cursor = await connection.execute(
                 """SELECT COUNT(*) AS total FROM spam_events
-                   WHERE telegram_id = ? AND received_at >= ?""",
-                (telegram_id, cutoff_text),
+                   WHERE telegram_id = ? AND received_at >= ? AND received_at <= ?""",
+                (telegram_id, cutoff_text, now_text),
             )
             row = await cursor.fetchone()
             await cursor.close()
