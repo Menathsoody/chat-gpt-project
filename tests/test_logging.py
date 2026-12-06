@@ -7,7 +7,7 @@ import pytest
 from tg_system.core.logging import configure_logging
 
 
-@pytest.mark.parametrize("logger_name", ["aiohttp", "httpx", "httpcore"])
+@pytest.mark.parametrize("logger_name", ["aiohttp", "httpx", "httpcore", "aiosqlite"])
 def test_transport_loggers_do_not_emit_debug_details(logger_name, monkeypatch) -> None:
     root_logger = logging.getLogger()
     transport_logger = logging.getLogger(logger_name)
