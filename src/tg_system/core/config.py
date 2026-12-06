@@ -79,7 +79,7 @@ class Settings(BaseSettings):
         try:
             parsed = urlsplit(normalized)
             hostname = parsed.hostname
-            parsed.port
+            _ = parsed.port
         except ValueError as exc:
             raise ValueError("Companion API URL is malformed") from exc
         if (
