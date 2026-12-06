@@ -117,12 +117,24 @@ class CaptchaService:
             await cursor.close()
         return (number, self._iso(expires)) if activated else None
 
-    async def set_task_message_id(self, telegram_id: int, message_id: int) -> None:
-        """Persist the Telegram message ID used as the challenge's reply target."""
+    async def set_task_message_id(
+        self,
+        telegram_id: int,
+        message_id: int,
+        *,
+        challenge_number: int,
+        task_expires_at: str,
+    ) -> None:
+        """Persist delivery only if the same challenge is still active."""
         await self._database.execute(
             """UPDATE captcha_state SET task_message_id = ?, updated_at = ?
-               WHERE telegram_id = ? AND task_status = 'active'""",
-            (message_id, self._iso(self._now()), telegram_id),
+               WHERE telegram_id = ? AND task_status = 'active'
+                 AND challenge_number = ? AND task_expires_at = ?
+                 AND task_message_id IS NULL""",
+            (
+                message_id, self._iso(self._now()), telegram_id,
+                challenge_number, task_expires_at,
+            ),
         )
 
     async def answer(self, telegram_id: int, raw_answer: str) -> dict[str, object]:
@@ -213,14 +225,21 @@ class CaptchaService:
                 })
         return expired
 
-    async def defer_failed_delivery(self, telegram_id: int) -> None:
-        """Retry a challenge soon if Telegram could not deliver it."""
+    async def defer_failed_delivery(
+        self, telegram_id: int, *, challenge_number: int, task_expires_at: str
+    ) -> None:
+        """Retry only the exact challenge whose Telegram delivery failed."""
         now = self._now()
         await self._database.execute(
             """UPDATE captcha_state SET task_status = 'waiting', next_task_at = ?,
                challenge_number = NULL, task_expires_at = NULL, task_message_id = NULL,
-               updated_at = ? WHERE telegram_id = ? AND task_status = 'active'""",
-            (self._iso(now + timedelta(minutes=1)), self._iso(now), telegram_id),
+               updated_at = ? WHERE telegram_id = ? AND task_status = 'active'
+                 AND challenge_number = ? AND task_expires_at = ?
+                 AND task_message_id IS NULL""",
+            (
+                self._iso(now + timedelta(minutes=1)), self._iso(now), telegram_id,
+                challenge_number, task_expires_at,
+            ),
         )
 
     async def score(self, telegram_id: int) -> int:
