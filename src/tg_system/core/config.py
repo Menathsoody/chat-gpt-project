@@ -91,6 +91,14 @@ class Settings(BaseSettings):
                     "In managed mode COMPANION_API_BASE_URL host and port must match "
                     "COMPANION_SERVER_HOST and COMPANION_SERVER_PORT"
                 )
+            if (
+                self.supervisor_stop_timeout_seconds
+                < self.companion_server_shutdown_timeout_seconds + 2
+            ):
+                raise ValueError(
+                    "Supervisor stop timeout must exceed the managed llama-server "
+                    "shutdown timeout by at least 2 seconds"
+                )
         return self
 
 
