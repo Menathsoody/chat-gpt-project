@@ -94,3 +94,17 @@ async def test_backup_rejects_active_database_sidecars(database) -> None:
 
     row = await database.fetch_one("SELECT 1 AS value")
     assert row["value"] == 1
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink permissions vary on Windows")
+async def test_backup_rejects_symlink_destination(database, tmp_path) -> None:
+    destination = tmp_path / "backup-link.sqlite3"
+    destination.symlink_to(database.path)
+
+    with pytest.raises(ValueError, match="must not be a symlink"):
+        await database.backup_to(destination)
+
+    row = await database.fetch_one("SELECT 1 AS value")
+    assert row["value"] == 1
