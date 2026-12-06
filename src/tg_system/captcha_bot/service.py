@@ -1,0 +1,176 @@
+"""Persistent CAPTCHA challenge state transitions."""
+
+import secrets
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+
+from tg_system.core.access import AccessService
+from tg_system.core.database import Database
+
+
+class CaptchaService:
+    """Manage one independent, restart-safe challenge schedule per user."""
+
+    def __init__(
+        self,
+        database: Database,
+        *,
+        randint: Callable[[int, int], int] = secrets.randbelow,
+        now: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._database = database
+        self._access = AccessService(database)
+        self._randint = randint
+        self._now = now or (lambda: datetime.now(UTC))
+
+    async def register(self, telegram_id: int) -> bool:
+        """Register a whitelisted user and schedule their first challenge."""
+        if not await self._access.can_use(telegram_id, "captcha"):
+            return False
+        await self._access.ensure_user(telegram_id)
+        now = self._now()
+        next_at = self._iso(now + self._interval())
+        await self._database.execute(
+            """INSERT OR IGNORE INTO captcha_state
+               (telegram_id, next_task_at, task_status, updated_at)
+               VALUES (?, ?, 'waiting', ?)""",
+            (telegram_id, next_at, self._iso(now)),
+        )
+        return True
+
+    async def due_user_ids(self, limit: int = 100) -> list[int]:
+        """Return users whose next task is due, bounded to avoid unbounded work."""
+        rows = await self._database.fetch_all(
+            """SELECT s.telegram_id FROM captcha_state AS s
+               JOIN whitelist_entries AS w
+                 ON w.telegram_id = s.telegram_id AND w.bot_name = 'captcha'
+               WHERE s.task_status = 'waiting' AND s.next_task_at <= ?
+               ORDER BY s.next_task_at LIMIT ?""",
+            (self._iso(self._now()), limit),
+        )
+        return [int(row["telegram_id"]) for row in rows]
+
+    async def activate_due(self, telegram_id: int) -> tuple[int, str] | None:
+        """Atomically activate one due challenge; return number and expiry."""
+        now = self._now()
+        expires = now + timedelta(minutes=30)
+        number = self._randint(0, 99)
+        async with self._database.transaction() as connection:
+            cursor = await connection.execute(
+                """UPDATE captcha_state
+                   SET task_status = 'active', challenge_number = ?,
+                       task_expires_at = ?, task_message_id = NULL, updated_at = ?
+                   WHERE telegram_id = ? AND task_status = 'waiting'
+                     AND next_task_at <= ?
+                     AND EXISTS (
+                       SELECT 1 FROM whitelist_entries
+                       WHERE telegram_id = ? AND bot_name = 'captcha'
+                     )""",
+                (number, self._iso(expires), self._iso(now), telegram_id,
+                 self._iso(now), telegram_id),
+            )
+            activated = cursor.rowcount == 1
+            await cursor.close()
+        return (number, self._iso(expires)) if activated else None
+
+    async def set_task_message_id(self, telegram_id: int, message_id: int) -> None:
+        """Persist the Telegram message ID used as the challenge's reply target."""
+        await self._database.execute(
+            """UPDATE captcha_state SET task_message_id = ?, updated_at = ?
+               WHERE telegram_id = ? AND task_status = 'active'""",
+            (message_id, self._iso(self._now()), telegram_id),
+        )
+
+    async def answer(self, telegram_id: int, raw_answer: str) -> dict[str, object]:
+        """Apply an answer once, including expiry and score update atomically."""
+        now = self._now()
+        next_at = self._iso(now + self._interval())
+        async with self._database.transaction() as connection:
+            cursor = await connection.execute(
+                """SELECT challenge_number, task_expires_at, task_message_id
+                   FROM captcha_state
+                   WHERE telegram_id = ? AND task_status = 'active'""",
+                (telegram_id,),
+            )
+            row = await cursor.fetchone()
+            await cursor.close()
+            if row is None:
+                return {"status": "inactive"}
+
+            message_id = row["task_message_id"]
+            expiry = datetime.fromisoformat(str(row["task_expires_at"]))
+            if expiry <= now:
+                await self._close_task(connection, telegram_id, next_at, now)
+                return {"status": "expired", "message_id": message_id}
+
+            try:
+                parsed = int(raw_answer.strip())
+            except (TypeError, ValueError):
+                parsed = None
+            if parsed != row["challenge_number"]:
+                return {"status": "incorrect", "message_id": message_id}
+
+            await connection.execute(
+                """INSERT INTO captcha_scores (telegram_id, points, updated_at)
+                   VALUES (?, 1, ?)
+                   ON CONFLICT(telegram_id) DO UPDATE SET
+                       points = captcha_scores.points + 1,
+                       updated_at = excluded.updated_at""",
+                (telegram_id, self._iso(now)),
+            )
+            await self._close_task(connection, telegram_id, next_at, now)
+            cursor = await connection.execute(
+                "SELECT points FROM captcha_scores WHERE telegram_id = ?",
+                (telegram_id,),
+            )
+            score = await cursor.fetchone()
+            await cursor.close()
+            return {
+                "status": "correct",
+                "points": int(score["points"]),
+                "message_id": message_id,
+                "next_task_at": next_at,
+            }
+
+    async def expire_due(self) -> list[dict[str, int | None]]:
+        """Close expired challenges and return IDs/message IDs for notifications."""
+        now = self._now()
+        rows = await self._database.fetch_all(
+            """SELECT telegram_id, task_message_id FROM captcha_state
+               WHERE task_status = 'active' AND task_expires_at <= ?""",
+            (self._iso(now),),
+        )
+        expired: list[dict[str, int | None]] = []
+        for row in rows:
+            telegram_id = int(row["telegram_id"])
+            async with self._database.transaction() as connection:
+                next_at = self._iso(self._now() + self._interval())
+                await self._close_task(connection, telegram_id, next_at, self._now())
+            expired.append({
+                "telegram_id": telegram_id,
+                "message_id": int(row["task_message_id"]) if row["task_message_id"] else None,
+            })
+        return expired
+
+    async def score(self, telegram_id: int) -> int:
+        row = await self._database.fetch_one(
+            "SELECT points FROM captcha_scores WHERE telegram_id = ?", (telegram_id,)
+        )
+        return int(row["points"]) if row else 0
+
+    async def _close_task(self, connection, telegram_id: int, next_at: str, now: datetime) -> None:
+        await connection.execute(
+            """UPDATE captcha_state SET task_status = 'waiting', next_task_at = ?,
+               challenge_number = NULL, task_expires_at = NULL, task_message_id = NULL,
+               updated_at = ? WHERE telegram_id = ? AND task_status = 'active'""",
+            (next_at, self._iso(now), telegram_id),
+        )
+
+    def _interval(self) -> timedelta:
+        return timedelta(seconds=self._randint(5 * 60 * 60, 8 * 60 * 60))
+
+    @staticmethod
+    def _iso(value: datetime) -> str:
+        if value.tzinfo is None:
+            raise ValueError("Captcha clock must return timezone-aware datetimes")
+        return value.astimezone(UTC).isoformat()
