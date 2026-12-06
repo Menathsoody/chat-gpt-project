@@ -78,3 +78,14 @@ def test_item_cannot_be_used_outside_player_turn():
     state["player"]["items"] = ["syringe"]
     with pytest.raises(ValueError):
         use_item(state, 1)
+
+
+def test_pending_dice_choice_blocks_other_turn_actions():
+    from tg_system.blackjack.game import player_hit, player_stand
+
+    state = new_game(123, random.Random(7))
+    state["pending_dice"] = ["2♠", "3♥"]
+    with pytest.raises(ValueError, match="Сначала выбери карту Костей"):
+        player_hit(state, random.Random(1))
+    with pytest.raises(ValueError, match="Сначала выбери карту Костей"):
+        player_stand(state, random.Random(1))
