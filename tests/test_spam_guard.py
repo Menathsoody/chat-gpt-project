@@ -77,6 +77,7 @@ async def test_concurrent_checks_across_connections_create_one_block(tmp_path, d
     second_database = Database(database.path)
     await second_database.open()
     try:
+        await AccessService(database).add_to_whitelist(30303, ("anonymous",))
         first_guard = SpamGuard(database)
         second_guard = SpamGuard(second_database)
         guards = [first_guard, second_guard] * 10
