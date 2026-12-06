@@ -37,6 +37,16 @@ class Settings(BaseSettings):
     supervisor_restart_delay_seconds: float = Field(default=2.0, ge=0, le=300)
 
     # AI Companion / llama.cpp API settings.
+    companion_server_mode: Literal["external", "managed"] = "external"
+    companion_server_executable: str = "llama-server"
+    companion_model_path: Path | None = None
+    companion_server_host: str = "127.0.0.1"
+    companion_server_port: int = Field(default=8080, ge=1, le=65535)
+    companion_server_gpu_layers: int = Field(default=-1, ge=-1, le=200)
+    companion_server_threads: PositiveInt = 6
+    companion_server_batch_size: PositiveInt = 512
+    companion_server_startup_timeout_seconds: float = Field(default=180.0, gt=0, le=1800)
+    companion_server_shutdown_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
     companion_api_base_url: str = "http://127.0.0.1:8080"
     companion_api_key: str | None = None
     companion_model: str = "local-model"
