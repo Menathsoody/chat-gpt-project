@@ -208,7 +208,7 @@ class CaptchaService:
         """Close expired challenges and return IDs/message IDs for notifications."""
         now = self._now()
         rows = await self._database.fetch_all(
-            """SELECT telegram_id, task_message_id FROM captcha_state
+            """SELECT telegram_id, task_message_id, task_expires_at FROM captcha_state
                WHERE task_status = 'active' AND task_expires_at <= ?""",
             (self._iso(now),),
         )
@@ -217,7 +217,14 @@ class CaptchaService:
             telegram_id = int(row["telegram_id"])
             async with self._database.transaction() as connection:
                 next_at = self._iso(self._now() + self._interval())
-                closed = await self._close_task(connection, telegram_id, next_at, self._now())
+                closed = await self._close_task(
+                    connection,
+                    telegram_id,
+                    next_at,
+                    self._now(),
+                    expected_expiry=str(row["task_expires_at"]),
+                    expired_at=self._iso(now),
+                )
             if closed and row["task_message_id"] is not None:
                 expired.append({
                     "telegram_id": telegram_id,
@@ -248,13 +255,24 @@ class CaptchaService:
         )
         return int(row["points"]) if row else 0
 
-    async def _close_task(self, connection, telegram_id: int, next_at: str, now: datetime) -> bool:
-        cursor = await connection.execute(
-            """UPDATE captcha_state SET task_status = 'waiting', next_task_at = ?,
-               challenge_number = NULL, task_expires_at = NULL, task_message_id = NULL,
-               updated_at = ? WHERE telegram_id = ? AND task_status = 'active'""",
-            (next_at, self._iso(now), telegram_id),
-        )
+    async def _close_task(
+        self,
+        connection,
+        telegram_id: int,
+        next_at: str,
+        now: datetime,
+        *,
+        expected_expiry: str | None = None,
+        expired_at: str | None = None,
+    ) -> bool:
+        query = """UPDATE captcha_state SET task_status = 'waiting', next_task_at = ?,
+                   challenge_number = NULL, task_expires_at = NULL, task_message_id = NULL,
+                   updated_at = ? WHERE telegram_id = ? AND task_status = 'active'"""
+        parameters: tuple[object, ...] = (next_at, self._iso(now), telegram_id)
+        if expected_expiry is not None:
+            query += " AND task_expires_at = ? AND task_expires_at <= ?"
+            parameters += (expected_expiry, expired_at)
+        cursor = await connection.execute(query, parameters)
         changed = cursor.rowcount == 1
         await cursor.close()
         return changed
