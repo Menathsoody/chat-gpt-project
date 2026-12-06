@@ -7,7 +7,10 @@ import signal
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
-from tg_system.supervisor.lock import SupervisorInstanceLock
+from tg_system.supervisor.lock import (
+    SupervisorAlreadyRunningError,
+    SupervisorInstanceLock,
+)
 from tg_system.supervisor.manager import ProcessManager
 from tg_system.supervisor.registry import default_registry
 
@@ -61,6 +64,8 @@ async def _run() -> None:
 def main() -> None:
     try:
         asyncio.run(_run())
+    except SupervisorAlreadyRunningError as exc:
+        logging.getLogger(__name__).warning("%s", exc)
     except KeyboardInterrupt:
         logging.getLogger(__name__).info("Supervisor interrupted")
 
