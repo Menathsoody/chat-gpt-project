@@ -15,12 +15,15 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
     if interval <= 0:
         raise ValueError("Scheduler interval must be positive")
 
+    pending_persistence: dict[int, tuple[int, str, int]] = {}
+
     while True:
         try:
             for item in await service.expire_due():
                 chat_id = item["telegram_id"]
                 if chat_id is None:
                     continue
+                pending_persistence.pop(chat_id, None)
                 try:
                     await bot.send_message(
                         chat_id,
@@ -36,6 +39,33 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                 if challenge is None:
                     continue
                 number, expires_at = challenge
+                pending = pending_persistence.get(telegram_id)
+                if pending is not None and pending[:2] == challenge:
+                    try:
+                        saved = await service.set_task_message_id(
+                            telegram_id,
+                            pending[2],
+                            challenge_number=number,
+                            task_expires_at=expires_at,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Could not persist previously delivered CAPTCHA "
+                            "message ID for user %s; will retry without resending",
+                            telegram_id,
+                        )
+                        continue
+                    pending_persistence.pop(telegram_id, None)
+                    if not saved:
+                        logger.warning(
+                            "Previously delivered CAPTCHA challenge for user %s "
+                            "is no longer pending",
+                            telegram_id,
+                        )
+                    continue
+                if pending is not None:
+                    pending_persistence.pop(telegram_id, None)
+
                 try:
                     sent = await bot.send_message(
                         telegram_id,
@@ -62,9 +92,15 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                 except Exception:
                     # Telegram accepted the message. Do not invalidate the challenge:
                     # retrying the same number is safer than silently replacing it.
+                    pending_persistence[telegram_id] = (
+                        number,
+                        expires_at,
+                        sent.message_id,
+                    )
                     logger.exception(
                         "Challenge %s for user %s was sent but its message ID "
-                        "could not be persisted; delivery may be repeated",
+                        "could not be persisted; will retry persistence without "
+                        "sending another copy",
                         number,
                         telegram_id,
                     )
