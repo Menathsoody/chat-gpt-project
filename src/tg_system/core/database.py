@@ -152,6 +152,12 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         """CREATE INDEX idx_companion_messages_user_id
             ON companion_messages (telegram_id, id)""",
     )),
+    (7, (
+        """ALTER TABLE bot_activity ADD COLUMN last_seen_at TEXT""",
+        """UPDATE bot_activity SET last_seen_at = COALESCE(ended_at, started_at)""",
+        """CREATE INDEX idx_bot_activity_open
+            ON bot_activity (bot_name, telegram_id, ended_at)""",
+    )),
 )
 
  
