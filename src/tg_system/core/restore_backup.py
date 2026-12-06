@@ -75,7 +75,7 @@ def _verify_database(connection: sqlite3.Connection, *, label: str) -> None:
     expected_versions = [version for version, _ in _MIGRATIONS]
     if versions != expected_versions:
         raise RuntimeError(
-            f"{label} migration history {versions!r} is not supported; "
+            f"{label} schema version/migration history {versions!r} is not supported; "
             f"expected {expected_versions!r}"
         )
 
