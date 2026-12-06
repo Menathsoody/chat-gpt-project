@@ -10,6 +10,37 @@ from tg_system.captcha_bot.service import CaptchaService
 logger = logging.getLogger(__name__)
 
 
+async def _persist_message_id(
+    service: CaptchaService,
+    telegram_id: int,
+    message_id: int,
+    *,
+    challenge_number: int,
+    task_expires_at: str,
+) -> bool:
+    """Finish the DB mapping after a Telegram send, even during graceful cancellation."""
+    task = asyncio.create_task(
+        service.set_task_message_id(
+            telegram_id,
+            message_id,
+            challenge_number=challenge_number,
+            task_expires_at=task_expires_at,
+        )
+    )
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        try:
+            await asyncio.shield(task)
+        except Exception:
+            logger.exception(
+                "Could not finish CAPTCHA message ID persistence during shutdown "
+                "for user %s",
+                telegram_id,
+            )
+        raise
+
+
 async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0) -> None:
     """Issue due tasks and close expired ones until cancelled."""
     if interval <= 0:
@@ -46,7 +77,8 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                 pending = pending_persistence.get(telegram_id)
                 if pending is not None and pending[:2] == challenge:
                     try:
-                        saved = await service.set_task_message_id(
+                        saved = await _persist_message_id(
+                            service,
                             telegram_id,
                             pending[2],
                             challenge_number=number,
@@ -87,7 +119,8 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                     continue
 
                 try:
-                    saved = await service.set_task_message_id(
+                    saved = await _persist_message_id(
+                        service,
                         telegram_id,
                         sent.message_id,
                         challenge_number=number,
