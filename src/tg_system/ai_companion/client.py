@@ -23,9 +23,9 @@ class LlamaCppClient:
         timeout: float = 180.0,
         api_key: str | None = None,
     ) -> None:
-        normalized = base_url.rstrip("/")
+        candidate = base_url.strip()
         try:
-            parsed_url = urlsplit(normalized)
+            parsed_url = urlsplit(candidate)
             hostname = parsed_url.hostname
         except ValueError as exc:
             raise ValueError("Companion API URL is malformed") from exc
@@ -33,6 +33,7 @@ class LlamaCppClient:
             raise ValueError("Companion API URL must use http:// or https://")
         if not hostname:
             raise ValueError("Companion API URL must include a host")
+        normalized = candidate.rstrip("/")
         try:
             loopback = hostname.lower() == "localhost" or ipaddress.ip_address(
                 hostname
