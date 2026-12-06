@@ -40,6 +40,12 @@ class ActivityTracker:
 
             stamp = now.isoformat()
             async with self._database.transaction() as connection:
+                await connection.execute(
+                    """INSERT INTO users (telegram_id, created_at, updated_at)
+                       VALUES (?, ?, ?)
+                       ON CONFLICT(telegram_id) DO NOTHING""",
+                    (telegram_id, stamp, stamp),
+                )
                 cursor = await connection.execute(
                     """SELECT id FROM bot_activity
                        WHERE telegram_id = ? AND bot_name = ? AND ended_at IS NULL
