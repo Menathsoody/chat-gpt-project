@@ -196,3 +196,57 @@ async def test_companion_bounds_active_queued_and_same_user_waiting_requests(dat
     assert await asyncio.wait_for(queued, timeout=1) == "finished"
     assert service._inflight_requests == 0
     await service.close()
+
+
+
+@pytest.mark.asyncio
+async def test_companion_skips_queued_request_cancelled_by_caller(database, tmp_path):
+    prompt_path = tmp_path / "system.txt"
+    prompt_path.write_text("system", encoding="utf-8")
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    generated: list[str] = []
+
+    service = CompanionService(
+        database,
+        AccessService(database),
+        FakeClient(),
+        system_prompt_path=prompt_path,
+        model="test-model",
+        context_size=4096,
+        max_output_tokens=128,
+        temperature=0.7,
+        top_p=0.9,
+        queue_maxsize=2,
+        history_scan_limit=10,
+        worker_count=1,
+    )
+
+    async def generate(_telegram_id: int, text: str) -> str:
+        generated.append(text)
+        if text == "active":
+            entered.set()
+            await release.wait()
+        return f"reply to: {text}"
+
+    service._generate = generate
+    await service.start()
+    active = asyncio.create_task(service.ask(10008, "active"))
+    await asyncio.wait_for(entered.wait(), timeout=1)
+    queued = asyncio.create_task(service.ask(10009, "cancelled"))
+
+    async def wait_until_queued() -> None:
+        while service._queue.qsize() != 1:
+            await asyncio.sleep(0.001)
+
+    await asyncio.wait_for(wait_until_queued(), timeout=1)
+    queued.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await queued
+
+    release.set()
+    assert await asyncio.wait_for(active, timeout=1) == "reply to: active"
+    await asyncio.wait_for(service._queue.join(), timeout=1)
+    assert generated == ["active"]
+    assert service._inflight_requests == 0
+    await service.close()
