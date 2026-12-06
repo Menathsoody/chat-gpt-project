@@ -10,6 +10,7 @@ from tg_system.ai_companion.handlers import build_router
 from tg_system.ai_companion.runtime import LlamaServerRuntime
 from tg_system.ai_companion.service import CompanionService
 from tg_system.core.access import AccessService
+from tg_system.core.activity import ActivityTracker
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
@@ -27,6 +28,7 @@ async def _run() -> None:
     client: LlamaCppClient | None = None
     runtime: LlamaServerRuntime | None = None
     service: CompanionService | None = None
+    activity = ActivityTracker(database, "companion")
     try:
         if settings.companion_server_mode == "managed":
             runtime = LlamaServerRuntime(
@@ -65,13 +67,14 @@ async def _run() -> None:
             worker_count=settings.companion_max_concurrent_requests,
         )
         dispatcher = Dispatcher()
-        dispatcher.include_router(build_router(service))
+        dispatcher.include_router(build_router(service, activity))
         await service.start()
         await dispatcher.start_polling(
             bot,
             allowed_updates=dispatcher.resolve_used_update_types(),
         )
     finally:
+        await activity.close()
         if service is not None:
             await service.close()
         if client is not None:
