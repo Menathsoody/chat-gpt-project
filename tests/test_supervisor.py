@@ -8,10 +8,10 @@ from tg_system.supervisor.manager import ProcessManager
 from tg_system.supervisor.registry import ProcessDefinition, default_registry
 
 
-def test_default_registry_contains_only_four_user_bots() -> None:
+def test_default_registry_contains_only_supported_bots() -> None:
     registry = default_registry()
 
-    assert set(registry) == {"blackjack", "companion", "anonymous", "captcha"}
+    assert set(registry) == {"companion", "anonymous", "captcha"}
     assert registry["companion"].module == "tg_system.ai_companion"
     assert all(definition.module.startswith("tg_system.") for definition in registry.values())
 
