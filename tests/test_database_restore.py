@@ -5,7 +5,9 @@ import sqlite3
 import pytest
 
 from tg_system.core.database import _MIGRATIONS
+from tg_system.core.bot_lock import BotInstanceLock
 from tg_system.core.restore_backup import restore_database
+from tg_system.supervisor.lock import SupervisorInstanceLock
 
 
 def _create_valid_database(path, *, user_id: int) -> None:
@@ -100,8 +102,62 @@ def test_restore_rejects_incomplete_schema_even_when_version_claims_latest(tmp_p
 
     _create_valid_database(database, user_id=222)
 
-    with pytest.raises(RuntimeError, match="schema object"):
+    with pytest.raises(RuntimeError, match="schema differs"):
         restore_database(backup, database)
+
+    with sqlite3.connect(database) as current:
+        assert current.execute("SELECT telegram_id FROM users").fetchone()[0] == 222
+
+
+def test_restore_rejects_unexpected_trigger_and_preserves_live_database(tmp_path) -> None:
+    backup = tmp_path / "backup-with-trigger.sqlite3"
+    database = tmp_path / "live.sqlite3"
+    _create_valid_database(backup, user_id=111)
+    with sqlite3.connect(backup) as connection:
+        connection.execute(
+            """CREATE TRIGGER unexpected_users_trigger
+               AFTER INSERT ON users BEGIN
+                   UPDATE users SET updated_at = 'tampered' WHERE telegram_id = NEW.telegram_id;
+               END"""
+        )
+    _create_valid_database(database, user_id=222)
+
+    with pytest.raises(RuntimeError, match="unexpected objects"):
+        restore_database(backup, database)
+
+    with sqlite3.connect(database) as current:
+        assert current.execute("SELECT telegram_id FROM users").fetchone()[0] == 222
+
+
+def test_restore_refuses_while_a_supported_bot_holds_its_lock(tmp_path) -> None:
+    backup = tmp_path / "backup.sqlite3"
+    database = tmp_path / "live.sqlite3"
+    _create_valid_database(backup, user_id=111)
+    _create_valid_database(database, user_id=222)
+    lock = BotInstanceLock(database, "anonymous")
+    assert lock.try_acquire()
+    try:
+        with pytest.raises(RuntimeError, match="bot 'anonymous' is running"):
+            restore_database(backup, database)
+    finally:
+        lock.release()
+
+    with sqlite3.connect(database) as current:
+        assert current.execute("SELECT telegram_id FROM users").fetchone()[0] == 222
+
+
+def test_restore_refuses_while_supervisor_holds_its_lock(tmp_path) -> None:
+    backup = tmp_path / "backup.sqlite3"
+    database = tmp_path / "live.sqlite3"
+    _create_valid_database(backup, user_id=111)
+    _create_valid_database(database, user_id=222)
+    lock = SupervisorInstanceLock(database)
+    lock.acquire()
+    try:
+        with pytest.raises(RuntimeError, match="Supervisor is running"):
+            restore_database(backup, database)
+    finally:
+        lock.release()
 
     with sqlite3.connect(database) as current:
         assert current.execute("SELECT telegram_id FROM users").fetchone()[0] == 222
