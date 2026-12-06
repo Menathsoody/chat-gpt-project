@@ -171,3 +171,37 @@ async def test_expired_undelivered_challenge_is_closed_without_notice(database):
         "SELECT task_status FROM captcha_state WHERE telegram_id = ?", (88888,)
     )
     assert state["task_status"] == "waiting"
+
+
+@pytest.mark.asyncio
+async def test_stale_delivery_result_cannot_modify_newer_challenge(database):
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: low, now=clock)
+    await AccessService(database).add_to_whitelist(99999, ("captcha",))
+    assert await service.register(99999)
+    clock.advance(hours=5)
+    first = await service.activate_due(99999)
+    assert first is not None
+    await service.set_task_message_id(
+        99999, 100, challenge_number=first[0], task_expires_at=first[1]
+    )
+    assert (await service.answer(99999, "0"))["status"] == "correct"
+
+    clock.advance(hours=5)
+    second = await service.activate_due(99999)
+    assert second is not None
+    await service.set_task_message_id(
+        99999, 200, challenge_number=first[0], task_expires_at=first[1]
+    )
+    await service.defer_failed_delivery(
+        99999, challenge_number=first[0], task_expires_at=first[1]
+    )
+
+    state = await database.fetch_one(
+        """SELECT task_status, task_message_id, task_expires_at
+           FROM captcha_state WHERE telegram_id = ?""",
+        (99999,),
+    )
+    assert state["task_status"] == "active"
+    assert state["task_message_id"] is None
+    assert state["task_expires_at"] == second[1]
