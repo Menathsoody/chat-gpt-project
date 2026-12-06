@@ -12,7 +12,7 @@ from tg_system.core.spam_guard import SPAM_BLOCK_REASON, SpamGuard
 
 class Clock:
     def __init__(self) -> None:
-        self.value = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+        self.value = datetime.now(UTC)
 
     def __call__(self) -> datetime:
         return self.value
@@ -24,8 +24,12 @@ class Clock:
 @pytest.mark.asyncio
 async def test_ten_messages_across_bots_block_companion_and_anonymous_not_captcha(
     database,
+    monkeypatch,
 ) -> None:
     clock = Clock()
+    monkeypatch.setattr(
+        AccessService, "_now", staticmethod(lambda: clock().isoformat())
+    )
     guard = SpamGuard(database, now=clock)
     access = AccessService(database)
     await access.add_to_whitelist(10101, ("anonymous", "captcha"))
