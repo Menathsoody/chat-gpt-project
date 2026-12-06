@@ -81,9 +81,9 @@ def build_router(database: Database, service: AnonymousService) -> Router:
                 )
                 await service.record_delivery(message_id, recipient_id, sent.message_id)
                 delivered += 1
-            except TelegramAPIError:
+            except Exception:
                 failed += 1
-                logger.warning(
+                logger.exception(
                     "Anonymous delivery failed: internal_message_id=%s recipient_id=%s",
                     message_id,
                     recipient_id,
