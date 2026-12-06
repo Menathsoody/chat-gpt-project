@@ -248,7 +248,7 @@ class Database:
                     target.close()
 
             def verify() -> None:
-                check = sqlite3.connect(f"file:{temporary.as_posix()}?mode=ro", uri=True)
+                check = sqlite3.connect(f"{temporary.resolve().as_uri()}?mode=ro", uri=True)
                 try:
                     result = check.execute("PRAGMA integrity_check").fetchone()
                     if result is None or result[0] != "ok":
