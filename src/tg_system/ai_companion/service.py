@@ -74,11 +74,28 @@ class CompanionService:
         ]
 
     async def close(self) -> None:
+        """Stop promptly, rejecting queued work and cancelling active generations."""
+        if self._closing and not self._workers:
+            return
         self._closing = True
-        for _ in self._workers:
-            await self._queue.put(_Request(0, "", asyncio.get_running_loop().create_future()))
-        if self._workers:
-            await asyncio.gather(*self._workers, return_exceptions=True)
+
+        shutdown_error = RuntimeError("AI Companion is shutting down")
+        while True:
+            try:
+                request = self._queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            try:
+                if not request.future.done():
+                    request.future.set_exception(shutdown_error)
+            finally:
+                self._queue.task_done()
+
+        workers = tuple(self._workers)
+        for worker in workers:
+            worker.cancel()
+        if workers:
+            await asyncio.gather(*workers, return_exceptions=True)
         self._workers.clear()
 
     async def ask(self, telegram_id: int, text: str) -> str:
@@ -109,10 +126,14 @@ class CompanionService:
         while True:
             request = await self._queue.get()
             try:
-                if request.telegram_id == 0 and self._closing:
-                    return
                 try:
                     answer = await self._generate(request.telegram_id, request.text)
+                except asyncio.CancelledError:
+                    if not request.future.done():
+                        request.future.set_exception(
+                            RuntimeError("AI Companion request cancelled during shutdown")
+                        )
+                    raise
                 except Exception as exc:
                     if not request.future.done():
                         request.future.set_exception(exc)
