@@ -75,7 +75,7 @@ Required environment variables:
 - `TG_SYSTEM_OWNER_TELEGRAM_ID`
 
 Available commands include process control for Blackjack/Companion/Anonymous/CAPTCHA, whitelist management for Anonymous/CAPTCHA,
-global and per-bot blocks, CAPTCHA scores, per-user and per-bot activity statistics, host metrics, and
+global and per-bot blocks, CAPTCHA scores, per-user and per-bot activity statistics, host metrics, llama.cpp status, and
 verified SQLite backup creation and offline restore.
 
 The Admin Bot must be started separately from the Supervisor:
