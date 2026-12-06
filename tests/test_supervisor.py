@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import psutil
 import pytest
@@ -635,4 +636,47 @@ async def test_failed_process_action_marks_queued_command_failed(database, monke
     )
     assert row["status"] == "failed"
     assert "Could not terminate previous child processes" in row["error"]
+    await manager.close()
+
+
+
+@pytest.mark.asyncio
+async def test_processing_command_is_retried_after_finish_write_failure(
+    database, monkeypatch
+):
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+    command_id = await manager._commands.enqueue("captcha", "start")
+    action_calls = 0
+    finish_calls = 0
+    original_finish = manager._commands.finish
+
+    async def fake_start(_process_name):
+        nonlocal action_calls
+        action_calls += 1
+        return SimpleNamespace(state="running", last_error=None)
+
+    async def flaky_finish(target_id, *, error=None):
+        nonlocal finish_calls
+        finish_calls += 1
+        if finish_calls == 1:
+            raise RuntimeError("temporary database write failure")
+        await original_finish(target_id, error=error)
+
+    monkeypatch.setattr(manager, "start", fake_start)
+    monkeypatch.setattr(manager._commands, "finish", flaky_finish)
+
+    await manager.monitor_once()
+    first = await database.fetch_one(
+        "SELECT status FROM supervisor_commands WHERE id = ?", (command_id,)
+    )
+    assert first["status"] == "processing"
+
+    await manager.monitor_once()
+    second = await database.fetch_one(
+        "SELECT status, error FROM supervisor_commands WHERE id = ?", (command_id,)
+    )
+
+    assert second["status"] == "done"
+    assert second["error"] is None
+    assert action_calls == 2
     await manager.close()
