@@ -239,3 +239,27 @@ async def test_migration_preserves_original_error_when_rollback_fails(
 
     with pytest.raises(sqlite3.OperationalError, match="syntax error"):
         await database.apply_migrations()
+
+
+
+@pytest.mark.asyncio
+async def test_close_can_be_retried_after_connection_close_failure(database, monkeypatch):
+    original_close = aiosqlite.Connection.close
+    calls = 0
+
+    async def flaky_close(connection):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("temporary close failure")
+        await original_close(connection)
+
+    monkeypatch.setattr(aiosqlite.Connection, "close", flaky_close)
+
+    with pytest.raises(RuntimeError, match="temporary close failure"):
+        await database.close()
+
+    assert database.is_open
+    await database.close()
+    assert not database.is_open
+    assert calls == 2
