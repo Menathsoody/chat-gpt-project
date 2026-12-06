@@ -1,0 +1,70 @@
+"""Tests for the offline SQLite restore workflow."""
+
+import sqlite3
+
+import pytest
+
+from tg_system.core.restore_backup import restore_database
+
+
+def _create_valid_database(path, *, user_id: int) -> None:
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (6, '2026-01-01T00:00:00Z')"
+        )
+        connection.execute(
+            "CREATE TABLE users (telegram_id INTEGER PRIMARY KEY)"
+        )
+        connection.execute("INSERT INTO users (telegram_id) VALUES (?)", (user_id,))
+
+
+def test_restore_replaces_database_and_keeps_safety_copy(tmp_path) -> None:
+    backup = tmp_path / "backup.sqlite3"
+    database = tmp_path / "live.sqlite3"
+    _create_valid_database(backup, user_id=111)
+    _create_valid_database(database, user_id=222)
+
+    safety_copy = restore_database(backup, database)
+
+    assert safety_copy is not None
+    with sqlite3.connect(database) as restored:
+        assert restored.execute("SELECT telegram_id FROM users").fetchone()[0] == 111
+        assert restored.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    with sqlite3.connect(safety_copy) as previous:
+        assert previous.execute("SELECT telegram_id FROM users").fetchone()[0] == 222
+
+
+def test_restore_rejects_corrupt_or_unrelated_backup(tmp_path) -> None:
+    backup = tmp_path / "invalid.sqlite3"
+    database = tmp_path / "live.sqlite3"
+    with sqlite3.connect(backup) as connection:
+        connection.execute("CREATE TABLE unrelated (value TEXT)")
+
+    with pytest.raises(RuntimeError, match="integrity_check|schema_migrations"):
+        restore_database(backup, database)
+
+    assert not database.exists()
+
+
+def test_restore_rejects_unsupported_schema_version(tmp_path) -> None:
+    backup = tmp_path / "future.sqlite3"
+    database = tmp_path / "live.sqlite3"
+    _create_valid_database(backup, user_id=111)
+    with sqlite3.connect(backup) as connection:
+        connection.execute("UPDATE schema_migrations SET version = 999")
+
+    with pytest.raises(RuntimeError, match="schema version"):
+        restore_database(backup, database)
+
+    assert not database.exists()
+
+
+def test_restore_rejects_same_source_and_destination(tmp_path) -> None:
+    database = tmp_path / "live.sqlite3"
+    _create_valid_database(database, user_id=111)
+
+    with pytest.raises(ValueError, match="different files"):
+        restore_database(database, database)
