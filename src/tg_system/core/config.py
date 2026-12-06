@@ -2,8 +2,9 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field, PositiveInt, field_validator
+from pydantic import Field, PositiveInt, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -77,6 +78,18 @@ class Settings(BaseSettings):
         if not normalized.startswith(("http://", "https://")):
             raise ValueError("Companion API URL must use http:// or https://")
         return normalized
+
+    @model_validator(mode="after")
+    def validate_managed_server_address(self) -> "Settings":
+        if self.companion_server_mode == "managed":
+            parsed = urlsplit(self.companion_api_base_url)
+            actual_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            if parsed.hostname != self.companion_server_host or actual_port != self.companion_server_port:
+                raise ValueError(
+                    "In managed mode COMPANION_API_BASE_URL host and port must match "
+                    "COMPANION_SERVER_HOST and COMPANION_SERVER_PORT"
+                )
+        return self
 
 
 @lru_cache(maxsize=1)
