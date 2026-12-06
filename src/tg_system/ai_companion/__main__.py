@@ -16,6 +16,7 @@ from tg_system.core.bot_lock import BotAlreadyRunningError, BotInstanceLock
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
+from tg_system.core.spam_guard import SpamGuard
 from tg_system.core.parent_guard import (
     start_supervisor_parent_guard,
     stop_supervisor_parent_guard,
@@ -125,7 +126,7 @@ async def _run() -> None:
             worker_count=settings.companion_max_concurrent_requests,
         )
         dispatcher = Dispatcher()
-        dispatcher.include_router(build_router(service, activity))
+        dispatcher.include_router(build_router(service, activity, SpamGuard(database)))
         await service.start()
         await dispatcher.start_polling(
             bot,
