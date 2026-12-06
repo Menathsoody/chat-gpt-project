@@ -64,6 +64,23 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         """CREATE INDEX idx_process_events_name_time
             ON process_events (process_name, occurred_at)""",
     )),
+    (2, (
+        """CREATE TABLE supervisor_commands (
+            id TEXT PRIMARY KEY,
+            process_name TEXT NOT NULL CHECK (
+                process_name IN ('blackjack', 'companion', 'anonymous', 'captcha')
+            ),
+            action TEXT NOT NULL CHECK (action IN ('start', 'stop', 'restart')),
+            status TEXT NOT NULL DEFAULT 'pending' CHECK (
+                status IN ('pending', 'processing', 'done', 'failed')
+            ),
+            requested_at TEXT NOT NULL,
+            processed_at TEXT,
+            error TEXT
+        )""",
+        """CREATE INDEX idx_supervisor_commands_pending
+            ON supervisor_commands (status, requested_at)""",
+    )),
 )
 
 
