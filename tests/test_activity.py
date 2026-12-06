@@ -93,3 +93,37 @@ async def test_close_ends_all_sessions_for_its_bot_only(database) -> None:
     assert states[203] is None
 
     await anonymous.close()
+
+
+@pytest.mark.asyncio
+async def test_recover_stale_sessions_closes_previous_process_sessions_only(database):
+    previous_companion = ActivityTracker(database, "companion")
+    anonymous = ActivityTracker(database, "anonymous")
+    await previous_companion.touch(301)
+    await anonymous.touch(302)
+
+    recovery = ActivityTracker(database, "companion")
+    assert await recovery.recover_stale_sessions() == 1
+
+    old_session = await database.fetch_one(
+        """SELECT started_at, last_seen_at, ended_at FROM bot_activity
+           WHERE telegram_id = 301 AND bot_name = 'companion'"""
+    )
+    other_session = await database.fetch_one(
+        """SELECT ended_at FROM bot_activity
+           WHERE telegram_id = 302 AND bot_name = 'anonymous'"""
+    )
+    assert old_session["ended_at"] == old_session["last_seen_at"]
+    assert other_session["ended_at"] is None
+
+    await recovery.touch(301)
+    sessions = await database.fetch_all(
+        """SELECT ended_at FROM bot_activity
+           WHERE telegram_id = 301 AND bot_name = 'companion' ORDER BY id"""
+    )
+    assert len(sessions) == 2
+    assert sessions[0]["ended_at"] is not None
+    assert sessions[1]["ended_at"] is None
+
+    await recovery.close()
+    await anonymous.close()
