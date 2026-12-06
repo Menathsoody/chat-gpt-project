@@ -40,19 +40,25 @@ class CaptchaService:
 
     async def due_user_ids(self, limit: int = 100) -> list[int]:
         """Return users whose next task is due, bounded to avoid unbounded work."""
+        now = self._iso(self._now())
         rows = await self._database.fetch_all(
             """SELECT s.telegram_id FROM captcha_state AS s
                JOIN whitelist_entries AS w
                  ON w.telegram_id = s.telegram_id AND w.bot_name = 'captcha'
-               WHERE s.task_status = 'waiting' AND s.next_task_at <= ?
+               WHERE (
+                   (s.task_status = 'waiting' AND s.next_task_at <= ?)
+                   OR
+                   (s.task_status = 'active' AND s.task_message_id IS NULL
+                    AND s.task_expires_at > ?)
+               )
                  AND NOT EXISTS (
                    SELECT 1 FROM user_blocks AS b
                    WHERE b.telegram_id = s.telegram_id
                      AND (b.bot_name IS NULL OR b.bot_name = 'captcha')
                      AND (b.expires_at IS NULL OR b.expires_at > ?)
                  )
-               ORDER BY s.next_task_at LIMIT ?""",
-            (self._iso(self._now()), self._iso(self._now()), limit),
+               ORDER BY COALESCE(s.task_expires_at, s.next_task_at) LIMIT ?""",
+            (now, now, now, limit),
         )
         return [int(row["telegram_id"]) for row in rows]
 
@@ -61,7 +67,31 @@ class CaptchaService:
         now = self._now()
         expires = now + timedelta(minutes=30)
         number = self._randint(0, 99)
+        now_text = self._iso(now)
         async with self._database.transaction() as connection:
+            cursor = await connection.execute(
+                """SELECT s.challenge_number, s.task_expires_at
+                   FROM captcha_state AS s
+                   JOIN whitelist_entries AS w
+                     ON w.telegram_id = s.telegram_id AND w.bot_name = 'captcha'
+                   WHERE s.telegram_id = ? AND s.task_status = 'active'
+                     AND s.task_message_id IS NULL AND s.task_expires_at > ?
+                     AND NOT EXISTS (
+                       SELECT 1 FROM user_blocks AS b
+                       WHERE b.telegram_id = s.telegram_id
+                         AND (b.bot_name IS NULL OR b.bot_name = 'captcha')
+                         AND (b.expires_at IS NULL OR b.expires_at > ?)
+                     )""",
+                (telegram_id, now_text, now_text),
+            )
+            pending = await cursor.fetchone()
+            await cursor.close()
+            if pending is not None:
+                return (
+                    int(pending["challenge_number"]),
+                    str(pending["task_expires_at"]),
+                )
+
             cursor = await connection.execute(
                 """UPDATE captcha_state
                    SET task_status = 'active', challenge_number = ?,
@@ -78,8 +108,8 @@ class CaptchaService:
                          AND (bot_name IS NULL OR bot_name = 'captcha')
                          AND (expires_at IS NULL OR expires_at > ?)
                      )""",
-                (number, self._iso(expires), self._iso(now), telegram_id,
-                 self._iso(now), telegram_id, telegram_id, self._iso(now)),
+                (number, self._iso(expires), now_text, telegram_id,
+                 now_text, telegram_id, telegram_id, now_text),
             )
             activated = cursor.rowcount == 1
             await cursor.close()
