@@ -248,10 +248,14 @@ class CaptchaService:
                     expected_expiry=str(row["task_expires_at"]),
                     expired_at=now_text,
                 )
-                if closed and row["task_message_id"] is not None and row["can_notify"]:
+                if closed and row["can_notify"]:
                     expired.append({
                         "telegram_id": telegram_id,
-                        "message_id": int(row["task_message_id"]),
+                        "message_id": (
+                            int(row["task_message_id"])
+                            if row["task_message_id"] is not None
+                            else None
+                        ),
                     })
         return expired
 
