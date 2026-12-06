@@ -52,6 +52,16 @@ class LlamaCppClient:
             trust_env=not loopback,
         )
 
+    async def health(self) -> None:
+        """Raise LlamaCppError when the configured llama.cpp server is not healthy."""
+        try:
+            response = await self._client.get("/health")
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise LlamaCppError(
+                f"llama.cpp health check failed: {type(exc).__name__}"
+            ) from exc
+
     async def close(self) -> None:
         await self._client.aclose()
 
