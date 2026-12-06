@@ -47,7 +47,7 @@ class SystemMonitor:
             ]
             if values:
                 temperatures = {"available_max_c": max(values)}
-        except (AttributeError, OSError):
+        except (AttributeError, NotImplementedError, OSError):
             pass
 
         gpu = await self._nvidia_metrics()
@@ -79,7 +79,11 @@ class SystemMonitor:
                 stderr=asyncio.subprocess.DEVNULL,
             )
             stdout, _ = await asyncio.wait_for(process.communicate(), timeout=3)
-        except (OSError, TimeoutError):
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+            return None
+        except OSError:
             return None
         if process.returncode != 0:
             return None
