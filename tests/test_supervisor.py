@@ -1,6 +1,7 @@
 """Tests for process registry and supervisor safety contracts."""
 
 import asyncio
+import os
 from pathlib import Path
 
 import pytest
@@ -50,6 +51,12 @@ def test_child_environment_exposes_only_selected_bot_settings(database, monkeypa
         "TG_SYSTEM_ADMIN_BOT_TOKEN": "admin-secret",
         "TG_SYSTEM_OWNER_TELEGRAM_ID": "12345",
         "TG_SYSTEM_SUPERVISOR_STOP_TIMEOUT_SECONDS": "10",
+        "OPENAI_API_KEY": "unrelated-secret",
+        "AWS_SECRET_ACCESS_KEY": "cloud-secret",
+        "PATH": os.environ.get("PATH", ""),
+        "CUDA_VISIBLE_DEVICES": "0",
+        "NVIDIA_VISIBLE_DEVICES": "all",
+        "HTTP_PROXY": "http://proxy.example:8080",
     }
     for key, value in values.items():
         monkeypatch.setenv(key, value)
@@ -67,6 +74,12 @@ def test_child_environment_exposes_only_selected_bot_settings(database, monkeypa
     assert "TG_SYSTEM_ADMIN_BOT_TOKEN" not in environment
     assert "TG_SYSTEM_OWNER_TELEGRAM_ID" not in environment
     assert "TG_SYSTEM_SUPERVISOR_STOP_TIMEOUT_SECONDS" not in environment
+    assert "OPENAI_API_KEY" not in environment
+    assert "AWS_SECRET_ACCESS_KEY" not in environment
+    assert environment["PATH"] == values["PATH"]
+    assert environment["CUDA_VISIBLE_DEVICES"] == "0"
+    assert environment["NVIDIA_VISIBLE_DEVICES"] == "all"
+    assert environment["HTTP_PROXY"] == "http://proxy.example:8080"
 
 
 @pytest.mark.asyncio
