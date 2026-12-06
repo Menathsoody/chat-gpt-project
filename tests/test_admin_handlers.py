@@ -41,3 +41,21 @@ async def test_process_status_uses_latest_events_without_loading_history(databas
         "• anonymous: ещё не запускался",
         "• captcha: ещё не запускался",
     ]
+
+
+@pytest.mark.asyncio
+async def test_stopped_process_does_not_report_stale_pid(database):
+    await database.execute(
+        """INSERT INTO process_events
+           (process_name, event_type, pid, occurred_at)
+           VALUES ('captcha', 'started', 1234, '2026-12-06T10:00:00+00:00')"""
+    )
+    await database.execute(
+        """INSERT INTO process_events
+           (process_name, event_type, pid, occurred_at)
+           VALUES ('captcha', 'stopped', 1234, '2026-12-06T11:00:00+00:00')"""
+    )
+
+    lines = await process_status_lines(database)
+
+    assert lines[3].startswith("• captcha: остановлен; PID: —;")
