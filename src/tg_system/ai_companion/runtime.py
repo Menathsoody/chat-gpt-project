@@ -1,0 +1,144 @@
+"""Lifecycle manager for an optional locally managed llama.cpp server."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil
+from pathlib import Path
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+
+class LlamaServerRuntimeError(RuntimeError):
+    """Raised when the managed llama.cpp server cannot be started or stopped."""
+
+
+class LlamaServerRuntime:
+    """Launch llama-server without a shell and wait for its health endpoint."""
+
+    def __init__(
+        self,
+        *,
+        executable: str,
+        model_path: Path | None,
+        host: str,
+        port: int,
+        context_size: int,
+        gpu_layers: int,
+        threads: int,
+        batch_size: int,
+        startup_timeout: float,
+        shutdown_timeout: float,
+        api_key: str | None = None,
+    ) -> None:
+        self.executable = executable
+        self.model_path = model_path
+        self.host = host
+        self.port = port
+        self.context_size = context_size
+        self.gpu_layers = gpu_layers
+        self.threads = threads
+        self.batch_size = batch_size
+        self.startup_timeout = startup_timeout
+        self.shutdown_timeout = shutdown_timeout
+        self.api_key = api_key
+        self._process: asyncio.subprocess.Process | None = None
+
+    @property
+    def is_running(self) -> bool:
+        return self._process is not None and self._process.returncode is None
+
+    def build_command(self) -> list[str]:
+        if self.model_path is None:
+            raise LlamaServerRuntimeError(
+                "TG_SYSTEM_COMPANION_MODEL_PATH is required in managed server mode"
+            )
+        model = self.model_path.expanduser().resolve()
+        if not model.is_file():
+            raise LlamaServerRuntimeError(f"GGUF model file does not exist: {model}")
+        executable = shutil.which(self.executable)
+        if executable is None:
+            candidate = Path(self.executable).expanduser()
+            if not candidate.is_file():
+                raise LlamaServerRuntimeError(
+                    "llama-server executable was not found; configure "
+                    "TG_SYSTEM_COMPANION_SERVER_EXECUTABLE"
+                )
+            executable = str(candidate.resolve())
+        command = [
+            executable,
+            "--model", str(model),
+            "--host", self.host,
+            "--port", str(self.port),
+            "--ctx-size", str(self.context_size),
+            "--n-gpu-layers", str(self.gpu_layers),
+            "--threads", str(self.threads),
+            "--batch-size", str(self.batch_size),
+        ]
+        if self.api_key:
+            command.extend(["--api-key", self.api_key])
+        return command
+
+    async def start(self) -> None:
+        if self.is_running:
+            return
+        command = self.build_command()
+        logger.info(
+            "Starting managed llama.cpp server (host=%s, port=%s, ctx=%s, gpu_layers=%s)",
+            self.host, self.port, self.context_size, self.gpu_layers,
+        )
+        try:
+            self._process = await asyncio.create_subprocess_exec(
+                *command,
+                stdout=None,
+                stderr=None,
+            )
+        except OSError as exc:
+            raise LlamaServerRuntimeError(
+                f"Could not start llama-server: {type(exc).__name__}"
+            ) from exc
+        try:
+            await self._wait_until_ready()
+        except BaseException:
+            await self.stop()
+            raise
+
+    async def _wait_until_ready(self) -> None:
+        health_url = f"http://{self.host}:{self.port}/health"
+        deadline = asyncio.get_running_loop().time() + self.startup_timeout
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            while asyncio.get_running_loop().time() < deadline:
+                process = self._process
+                if process is None or process.returncode is not None:
+                    code = None if process is None else process.returncode
+                    raise LlamaServerRuntimeError(
+                        f"llama-server exited before becoming ready (code={code})"
+                    )
+                try:
+                    response = await client.get(health_url)
+                    if response.is_success:
+                        logger.info("Managed llama.cpp server is ready")
+                        return
+                except httpx.HTTPError:
+                    pass
+                await asyncio.sleep(0.5)
+        raise LlamaServerRuntimeError(
+            f"llama-server did not become ready within {self.startup_timeout:g} seconds"
+        )
+
+    async def stop(self) -> None:
+        process = self._process
+        self._process = None
+        if process is None or process.returncode is not None:
+            return
+        process.terminate()
+        try:
+            await asyncio.wait_for(process.wait(), timeout=self.shutdown_timeout)
+        except TimeoutError:
+            logger.warning("llama-server did not stop gracefully; terminating it")
+            process.kill()
+            await process.wait()
+        logger.info("Managed llama.cpp server stopped")
