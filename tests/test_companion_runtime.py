@@ -159,3 +159,36 @@ async def test_sigterm_handler_cancels_companion_main_task(monkeypatch):
     registered[0][1]()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+
+@pytest.mark.asyncio
+async def test_managed_health_probe_ignores_environment_proxy(monkeypatch) -> None:
+    options = {}
+
+    class FakeHttpClient:
+        def __init__(self, **kwargs):
+            options.update(kwargs)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, _url):
+            return type("Response", (), {"is_success": True})()
+
+    class RunningProcess:
+        returncode = None
+
+    monkeypatch.setattr(
+        "tg_system.ai_companion.runtime.httpx.AsyncClient",
+        FakeHttpClient,
+    )
+    runtime = make_runtime(None, "llama-server")
+    runtime._process = RunningProcess()
+
+    await runtime._wait_until_ready()
+
+    assert options["trust_env"] is False
