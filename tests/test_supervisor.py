@@ -76,3 +76,43 @@ async def test_close_stops_all_children_when_event_logging_fails(database, monke
 
     assert all(process.terminated for process in processes)
     assert all(item.process is None for item in manager._items.values())
+
+
+
+@pytest.mark.asyncio
+async def test_admin_stop_is_not_blocked_by_restart_backoff(database, monkeypatch):
+    manager = ProcessManager(
+        database,
+        default_registry(),
+        project_root=Path.cwd(),
+        restart_delay=0.3,
+    )
+
+    class ExitedProcess:
+        pid = 1234
+        returncode = 1
+
+    manager._items["companion"].process = ExitedProcess()
+    manager._items["companion"].state = "running"
+    spawned = False
+
+    async def fake_spawn(item, *, is_restart):
+        nonlocal spawned
+        spawned = True
+
+    monkeypatch.setattr(manager, "_spawn", fake_spawn)
+    monitor = asyncio.create_task(manager.monitor_once())
+
+    for _ in range(100):
+        if manager._items["companion"].state == "restarting":
+            break
+        await asyncio.sleep(0.001)
+    else:
+        pytest.fail("Supervisor did not enter restart backoff")
+
+    await asyncio.wait_for(manager.stop("companion"), timeout=0.1)
+    await asyncio.wait_for(monitor, timeout=1)
+
+    assert manager._items["companion"].state == "stopped"
+    assert not spawned
+    await manager.close()
