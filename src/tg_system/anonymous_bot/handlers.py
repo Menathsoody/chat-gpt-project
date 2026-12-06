@@ -4,6 +4,7 @@ import asyncio
 import logging
 
 from aiogram import Bot, Router
+from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import CommandStart
 from aiogram.types import Message
 
@@ -13,6 +14,35 @@ from tg_system.core.database import Database
 from tg_system.core.spam_guard import SpamGuard
 
 logger = logging.getLogger(__name__)
+
+
+async def _send_message_with_rate_limit_retry(
+    bot: Bot,
+    recipient_id: int,
+    text: str,
+    reply_to_message_id: int | None,
+) -> Message:
+    """Retry an explicit Telegram 429 once; never retry ambiguous network failures."""
+    try:
+        return await bot.send_message(
+            recipient_id,
+            text,
+            reply_to_message_id=reply_to_message_id,
+            allow_sending_without_reply=True,
+        )
+    except TelegramRetryAfter as exc:
+        logger.warning(
+            "Telegram rate limit for anonymous recipient %s; retrying after %s seconds",
+            recipient_id,
+            exc.retry_after,
+        )
+        await asyncio.sleep(exc.retry_after)
+        return await bot.send_message(
+            recipient_id,
+            text,
+            reply_to_message_id=reply_to_message_id,
+            allow_sending_without_reply=True,
+        )
 
 
 async def _record_delivery_with_retry(
@@ -132,11 +162,11 @@ def build_router(
         for recipient in result["recipients"]:
             recipient_id = int(recipient["telegram_id"])
             try:
-                sent = await bot.send_message(
+                sent = await _send_message_with_rate_limit_retry(
+                    bot,
                     recipient_id,
                     str(result["text"]),
-                    reply_to_message_id=recipient["reply_to_message_id"],
-                    allow_sending_without_reply=True,
+                    recipient["reply_to_message_id"],
                 )
             except Exception:
                 failed += 1
