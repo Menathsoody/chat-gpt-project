@@ -99,7 +99,7 @@ async def test_stopped_process_does_not_report_stale_pid(database):
 
     lines = await process_status_lines(database)
 
-    assert lines[3].startswith("• captcha: остановлен; PID: —;")
+    assert lines[4].startswith("• captcha: остановлен; PID: —;")
 
 def test_admin_numeric_parsers_accept_ascii_digits_and_reject_unicode_digits():
     assert _parse_telegram_id("123456789") == 123456789
