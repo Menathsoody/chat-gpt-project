@@ -71,38 +71,39 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                         "Could not notify user %s about expired CAPTCHA", chat_id
                     )
 
+            # Retry only the database mapping for sends known to have succeeded
+            # during this process. The durable "sending" state prevents a restart
+            # from issuing a duplicate Telegram message when the API outcome is unknown.
+            for telegram_id, pending in list(pending_persistence.items()):
+                number, expires_at, message_id = pending
+                try:
+                    saved = await _persist_message_id(
+                        service,
+                        telegram_id,
+                        message_id,
+                        challenge_number=number,
+                        task_expires_at=expires_at,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Could not persist previously delivered CAPTCHA "
+                        "message ID for user %s; will retry without resending",
+                        telegram_id,
+                    )
+                    continue
+                pending_persistence.pop(telegram_id, None)
+                if not saved:
+                    logger.warning(
+                        "Previously delivered CAPTCHA challenge for user %s "
+                        "is no longer pending",
+                        telegram_id,
+                    )
+
             for telegram_id in await service.due_user_ids():
                 challenge = await service.activate_due(telegram_id)
                 if challenge is None:
                     continue
                 number, expires_at = challenge
-                pending = pending_persistence.get(telegram_id)
-                if pending is not None and pending[:2] == challenge:
-                    try:
-                        saved = await _persist_message_id(
-                            service,
-                            telegram_id,
-                            pending[2],
-                            challenge_number=number,
-                            task_expires_at=expires_at,
-                        )
-                    except Exception:
-                        logger.exception(
-                            "Could not persist previously delivered CAPTCHA "
-                            "message ID for user %s; will retry without resending",
-                            telegram_id,
-                        )
-                        continue
-                    pending_persistence.pop(telegram_id, None)
-                    if not saved:
-                        logger.warning(
-                            "Previously delivered CAPTCHA challenge for user %s "
-                            "is no longer pending",
-                            telegram_id,
-                        )
-                    continue
-                if pending is not None:
-                    pending_persistence.pop(telegram_id, None)
 
                 try:
                     sent = await bot.send_message(
@@ -137,14 +138,15 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                     )
                     continue
                 except Exception:
-                    await service.defer_failed_delivery(
+                    await service.mark_delivery_uncertain(
                         telegram_id,
                         challenge_number=number,
                         task_expires_at=expires_at,
-                        retry_delay=timedelta(minutes=1),
                     )
                     logger.exception(
-                        "Could not send CAPTCHA challenge to user %s", telegram_id
+                        "CAPTCHA delivery outcome is uncertain for user %s; "
+                        "automatic resend is disabled to avoid duplicate challenges",
+                        telegram_id,
                     )
                     continue
 
