@@ -231,6 +231,7 @@ async def test_migration_preserves_original_error_when_rollback_fails(
         raise RuntimeError("rollback failed")
 
     monkeypatch.setattr(aiosqlite.Connection, "rollback", fail_rollback)
+    await database.execute("DELETE FROM schema_migrations")
     monkeypatch.setattr(
         database_module,
         "_MIGRATIONS",
@@ -294,3 +295,38 @@ async def test_open_preserves_original_error_when_connection_close_fails(
     await database.close()
     assert not database.is_open
     assert calls == 2
+
+
+@pytest.mark.asyncio
+async def test_open_rejects_unknown_future_migration_version(tmp_path):
+    path = tmp_path / "future-schema.sqlite3"
+    initial = Database(path)
+    await initial.open()
+    await initial.close()
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (999, ?)",
+            ("2026-12-07T00:00:00Z",),
+        )
+
+    reopened = Database(path)
+    with pytest.raises(RuntimeError, match="unsupported or non-contiguous"):
+        await reopened.open()
+
+    assert not reopened.is_open
+
+
+@pytest.mark.asyncio
+async def test_open_rejects_gapped_migration_history(tmp_path):
+    path = tmp_path / "gapped-schema.sqlite3"
+    initial = Database(path)
+    await initial.open()
+    await initial.close()
+    with sqlite3.connect(path) as connection:
+        connection.execute("DELETE FROM schema_migrations WHERE version = 5")
+
+    reopened = Database(path)
+    with pytest.raises(RuntimeError, match="unsupported or non-contiguous"):
+        await reopened.open()
+
+    assert not reopened.is_open
