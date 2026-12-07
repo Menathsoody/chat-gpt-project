@@ -8,6 +8,8 @@ services:
     env_file:
       - .env
     environment:
+      # The Supervisor needs worker credentials, not the Admin Bot's token.
+      TG_SYSTEM_ADMIN_BOT_TOKEN: ""
       TG_SYSTEM_DATABASE_PATH: /app/data/tg_system.sqlite3
       TG_SYSTEM_COMPANION_SYSTEM_PROMPT_PATH: /app/config/companion_system_prompt.txt
     volumes:
