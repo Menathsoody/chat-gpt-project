@@ -323,33 +323,24 @@ class CaptchaService:
             now = self._now()
             now_text = self._iso(now)
             expires_at = datetime.fromisoformat(task_expires_at)
-            if now + retry_delay >= expires_at:
-                cursor = await connection.execute(
-                    """UPDATE captcha_state
-                       SET delivery_state = 'uncertain', task_expires_at = ?,
-                           updated_at = ?
-                       WHERE telegram_id = ? AND task_status = 'active'
-                         AND delivery_state = 'sending'
-                         AND challenge_number = ? AND task_expires_at = ?
-                         AND task_message_id IS NULL""",
-                    (
-                        self._iso(now + timedelta(minutes=30)), now_text, telegram_id,
-                        challenge_number, task_expires_at,
-                    ),
-                )
-            else:
-                cursor = await connection.execute(
-                    """UPDATE captcha_state
-                       SET next_task_at = ?, delivery_state = 'pending', updated_at = ?
-                       WHERE telegram_id = ? AND task_status = 'active'
-                         AND delivery_state = 'sending'
-                         AND challenge_number = ? AND task_expires_at = ?
-                         AND task_message_id IS NULL""",
-                    (
-                        self._iso(now + retry_delay), now_text, telegram_id,
-                        challenge_number, task_expires_at,
-                    ),
-                )
+            retry_at = now + retry_delay
+            # The original expiry is only a provisional guard until Telegram
+            # confirms delivery. Keep the same challenge retryable even when
+            # its backoff reaches or exceeds that provisional 30-minute window.
+            retry_expiry = max(expires_at, retry_at + timedelta(minutes=30))
+            cursor = await connection.execute(
+                """UPDATE captcha_state
+                   SET next_task_at = ?, task_expires_at = ?,
+                       delivery_state = 'pending', updated_at = ?
+                   WHERE telegram_id = ? AND task_status = 'active'
+                     AND delivery_state = 'sending'
+                     AND challenge_number = ? AND task_expires_at = ?
+                     AND task_message_id IS NULL""",
+                (
+                    self._iso(retry_at), self._iso(retry_expiry), now_text,
+                    telegram_id, challenge_number, task_expires_at,
+                ),
+            )
             await cursor.close()
 
     async def mark_delivery_uncertain(
