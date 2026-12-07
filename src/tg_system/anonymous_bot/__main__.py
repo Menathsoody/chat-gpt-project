@@ -5,7 +5,7 @@ import logging
 
 from aiogram import Bot, Dispatcher
 
-from tg_system.anonymous_bot.handlers import build_router
+from tg_system.anonymous_bot.handlers import build_router, recover_pending_deliveries
 from tg_system.anonymous_bot.service import AnonymousService
 from tg_system.core.activity import ActivityTracker
 from tg_system.core.bot_lock import BotAlreadyRunningError, BotInstanceLock
@@ -34,8 +34,13 @@ async def _run() -> None:
         await database.open()
         await activity.recover_stale_sessions()
         bot = Bot(token=settings.anonymous_bot_token)
+        anonymous_service = AnonymousService(database)
+        recovery = await recover_pending_deliveries(bot, anonymous_service)
+        logging.getLogger(__name__).info(
+            "Anonymous delivery recovery completed: %s", recovery
+        )
         dispatcher = Dispatcher()
-        dispatcher.include_router(build_router(database, AnonymousService(database), activity))
+        dispatcher.include_router(build_router(database, anonymous_service, activity))
         await dispatcher.start_polling(
             bot,
             allowed_updates=dispatcher.resolve_used_update_types(),
