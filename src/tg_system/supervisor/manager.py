@@ -14,7 +14,7 @@ from typing import Literal
 
 import psutil
 
-from tg_system.core.database import Database
+from tg_system.core.config import Settings\nfrom tg_system.core.database import Database
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 from tg_system.supervisor.registry import ProcessDefinition
 
@@ -161,6 +161,7 @@ class ProcessManager:
         restart_limit: int = 3,
         restart_window: float = 300.0,
         restart_delay: float = 2.0,
+        settings: Settings | None = None,
     ) -> None:
         if stop_timeout <= 0 or restart_window <= 0 or restart_delay < 0:
             raise ValueError("Process timing settings are invalid")
@@ -177,6 +178,15 @@ class ProcessManager:
         self._restart_limit = restart_limit
         self._restart_window = restart_window
         self._restart_delay = restart_delay
+        self._settings_environment = (
+            {
+                f"TG_SYSTEM_{name.upper()}": str(value)
+                for name, value in settings.model_dump().items()
+                if value is not None
+            }
+            if settings is not None
+            else {}
+        )
         self._items = {
             name: _ManagedProcess(definition)
             for name, definition in self._registry.items()
@@ -459,12 +469,18 @@ class ProcessManager:
             await self._commands.finish(command_id)
 
     @staticmethod
-    def _child_environment(definition: ProcessDefinition) -> dict[str, str]:
+    def _child_environment(
+        definition: ProcessDefinition,
+        configured_environment: dict[str, str] | None = None,
+    ) -> dict[str, str]:
         """Pass shared settings and only the selected bot's configuration to a child."""
         bot_prefix = f"TG_SYSTEM_{definition.name.upper()}_"
+        source_environment = dict(os.environ)
+        if configured_environment:
+            source_environment.update(configured_environment)
         environment = {
             key: value
-            for key, value in os.environ.items()
+            for key, value in source_environment.items()
             if (
                 key.upper() in _CHILD_ENV_ALLOWLIST
                 or key.upper().startswith(_CHILD_ENV_ALLOW_PREFIXES)
@@ -606,7 +622,7 @@ class ProcessManager:
         child = await asyncio.create_subprocess_exec(
             *argv,
             cwd=os.fspath(self._project_root),
-            env=self._child_environment(definition),
+            env=self._child_environment(definition, self._settings_environment),
             stdin=asyncio.subprocess.DEVNULL,
             # Inherit the supervisor's streams so container logs include child logs.
         )
