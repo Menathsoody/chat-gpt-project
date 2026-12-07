@@ -68,6 +68,44 @@ async def _load_scores_page(
     ]
 
 
+async def _load_anonymous_logs(database: Database, limit: int) -> list[dict[str, int | str]]:
+    """Load recent owner-only messages with durable delivery-state totals."""
+    if not 1 <= limit <= 100:
+        raise ValueError("Anonymous log limit must be between 1 and 100")
+    rows = await database.fetch_all(
+        """SELECT m.id, m.author_telegram_id, m.text, m.created_at,
+                  m.reply_to_message_id,
+                  COUNT(o.recipient_telegram_id) AS recipient_count,
+                  SUM(CASE WHEN o.status = 'sent' THEN 1 ELSE 0 END) AS sent_count,
+                  SUM(CASE WHEN o.status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
+                  SUM(CASE WHEN o.status = 'uncertain' THEN 1 ELSE 0 END) AS uncertain_count,
+                  SUM(CASE WHEN o.status = 'failed' THEN 1 ELSE 0 END) AS failed_count
+           FROM anonymous_messages AS m
+           LEFT JOIN anonymous_delivery_outbox AS o ON o.message_id = m.id
+           GROUP BY m.id
+           ORDER BY m.id DESC LIMIT ?""",
+        (limit,),
+    )
+    return [
+        {
+            "id": int(row["id"]),
+            "author_telegram_id": int(row["author_telegram_id"]),
+            "text": str(row["text"]),
+            "created_at": str(row["created_at"]),
+            "reply_to_message_id": (
+                int(row["reply_to_message_id"])
+                if row["reply_to_message_id"] is not None else 0
+            ),
+            "recipient_count": int(row["recipient_count"] or 0),
+            "sent_count": int(row["sent_count"] or 0),
+            "pending_count": int(row["pending_count"] or 0),
+            "uncertain_count": int(row["uncertain_count"] or 0),
+            "failed_count": int(row["failed_count"] or 0),
+        }
+        for row in rows
+    ]
+
+
 def _owner_only(owner_id: int):
     async def check(message: Message) -> bool:
         return (
@@ -387,11 +425,7 @@ def build_router(
         if limit is None:
             await message.answer("Формат: /anonymous_logs [количество от 1 до 100]")
             return
-        rows = await database.fetch_all(
-            """SELECT id, author_telegram_id, text, created_at, reply_to_message_id
-               FROM anonymous_messages ORDER BY id DESC LIMIT ?""",
-            (limit,),
-        )
+        rows = await _load_anonymous_logs(database, limit)
         if not rows:
             await message.answer("Анонимных сообщений пока нет.")
             return
@@ -402,7 +436,11 @@ def build_router(
             report.append(
                 f"#{row['id']} | автор: {row['author_telegram_id']} | {row['created_at']}\n"
                 f"{str(row['text'])[:3000]}\n"
-                f"Ответ на внутреннее сообщение: {row['reply_to_message_id'] or 'нет'}"
+                f"Ответ на внутреннее сообщение: {row['reply_to_message_id'] or 'нет'}\\n"
+                f"Доставка: отправлено {row['sent_count']}/{row['recipient_count']}; "
+                f"ожидает {row['pending_count']}; "
+                f"неопределённо {row['uncertain_count']}; "
+                f"ошибок {row['failed_count']}"
             )
         for chunk in split_telegram_text("\n\n".join(report), limit=3500):
             await message.answer(chunk)
