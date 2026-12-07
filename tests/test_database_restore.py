@@ -204,3 +204,21 @@ def test_restore_refuses_while_admin_bot_holds_its_lock(tmp_path) -> None:
 
     with sqlite3.connect(database) as current:
         assert current.execute("SELECT telegram_id FROM users").fetchone()[0] == 222
+
+
+def test_restore_rejects_symlinked_database_destination(tmp_path) -> None:
+    backup = tmp_path / "backup.sqlite3"
+    database = tmp_path / "live.sqlite3"
+    symlink = tmp_path / "database-link.sqlite3"
+    _create_valid_database(backup, user_id=111)
+    _create_valid_database(database, user_id=222)
+    try:
+        symlink.symlink_to(database)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation is not permitted on this platform")
+
+    with pytest.raises(ValueError, match="must not be a symlink"):
+        restore_database(backup, symlink)
+
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT telegram_id FROM users").fetchone()[0] == 222
