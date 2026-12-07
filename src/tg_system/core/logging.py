@@ -12,9 +12,9 @@ def configure_logging(level: str = "INFO") -> None:
     root_logger = logging.getLogger()
     root_logger.setLevel(numeric_level)
 
-    # Transport/DB debug logs can include request URLs, headers, or SQL parameters.
+    # Transport/Telegram/DB debug logs can include request URLs, headers, or SQL parameters.
     # Keep them quiet even when application-level DEBUG logging is enabled.
-    for logger_name in ("aiohttp", "httpx", "httpcore", "aiosqlite"):
+    for logger_name in ("aiohttp", "httpx", "httpcore", "aiosqlite", "aiogram.client"):
         logging.getLogger(logger_name).setLevel(logging.WARNING)
     if root_logger.handlers:
         return
