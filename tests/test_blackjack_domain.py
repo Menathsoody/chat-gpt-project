@@ -246,7 +246,7 @@ def test_dice_choice_that_busts_ends_human_turn() -> None:
     game = start_game(12345, opponent_count=1)
     game.human.cards = [Card("10", "♠"), Card("10", "♥"), Card("5", "♦")]
     game.human.inventory.append("dice")
-    game.deck = [Card("10", "♣"), Card("2", "♣")]
+    game.deck = [Card("2", "♣"), Card("10", "♣")]
     use_item(game, "dice")
     choose_card(game, 0)
     assert game.human.busted
