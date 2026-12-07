@@ -7,6 +7,7 @@ import pytest
 
 from tg_system.anonymous_bot.service import AnonymousService
 from tg_system.core.access import AccessService
+from tg_system.core.database import Database
 
 
 class Clock:
@@ -130,3 +131,42 @@ async def test_anonymous_rejects_text_over_telegram_utf16_limit(database):
     await service.register(101)
 
     assert (await service.prepare_message(101, "😀" * 2049))["status"] == "too_long"
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_clock_is_read_after_waiting_for_sqlite_lock(
+    database, tmp_path, monkeypatch
+):
+    second = Database(database.path, busy_timeout_ms=5000)
+    await second.open()
+    clock = Clock()
+    try:
+        access = AccessService(second)
+        await access.add_to_whitelist(90909, ("anonymous",))
+        service = AnonymousService(second, now=clock)
+        assert await service.register(90909)
+        await second.execute(
+            "INSERT INTO anonymous_rate_limits (telegram_id, last_message_at) VALUES (?, ?)",
+            (90909, (clock() - timedelta(seconds=59)).isoformat()),
+        )
+
+        first_transaction = database.transaction()
+        await first_transaction.__aenter__()
+        begin_started = asyncio.Event()
+        original_execute = second._connection.execute
+
+        async def tracked_execute(query, parameters=()):
+            if query == "BEGIN IMMEDIATE":
+                begin_started.set()
+            return await original_execute(query, parameters)
+
+        monkeypatch.setattr(second._connection, "execute", tracked_execute)
+        task = asyncio.create_task(service.prepare_message(90909, "after waiting"))
+        await asyncio.wait_for(begin_started.wait(), timeout=1)
+        clock.advance(minutes=2)
+        await first_transaction.__aexit__(None, None, None)
+
+        result = await asyncio.wait_for(task, timeout=2)
+        assert result["status"] == "accepted"
+    finally:
+        await second.close()
