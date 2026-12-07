@@ -49,7 +49,7 @@ Linux/macOS:
 
 ## Process Supervisor
 
-The supervisor is a separate process responsible for the lifecycle of the four supported user-facing bots (Blackjack, AI Companion, Anonymous and CAPTCHA). It accepts only validated `start`, `stop`, and `restart` commands from the SQLite-backed command queue.
+The supervisor is a separate process responsible for the lifecycle of the three registered user-facing bots (AI Companion, Anonymous and CAPTCHA). Blackjack is not registered in this Supervisor configuration. It accepts only validated `start`, `stop`, and `restart` commands from the SQLite-backed command queue.
 
 Run it from the project root after installing the package:
 
@@ -57,7 +57,7 @@ Run it from the project root after installing the package:
 python -m tg_system.supervisor
 ```
 
-Admin Bot has its own entry point. Blackjack, AI Companion, Anonymous and CAPTCHA have independent entry points registered with Supervisor.
+Admin Bot has its own entry point. AI Companion, Anonymous and CAPTCHA have independent entry points registered with Supervisor.
 
 Supervisor settings use the `TG_SYSTEM_SUPERVISOR_*` environment prefix. It holds an OS-level exclusive lock beside the configured SQLite file, preventing a second Supervisor from managing the same child set. The lock is released automatically if the process exits or crashes. The default child stop timeout is 20 seconds; Docker allows 90 seconds for the complete Supervisor shutdown. See `.env.example` for the available defaults. Supervisor-launched bots also monitor the exact parent process identity (PID plus creation time). If Supervisor crashes unexpectedly, managed bots cancel their main lifecycle and run normal resource cleanup instead of remaining as orphaned pollers. While a bot is alive, Supervisor records descendant process identities; if the bot exits unexpectedly, it attempts to terminate surviving descendants only when their PID and creation time still match, helping prevent a managed llama-server from being left behind after a Companion crash. If cleanup cannot be verified, Supervisor marks the bot failed instead of launching a second model server. Direct/manual bot launches are not tied to a Supervisor and do not receive this extra descendant cleanup after an abrupt kill. Each user-facing bot also holds its own OS-level lock beside the canonical SQLite path. Manual and Supervisor-managed launches therefore cannot poll Telegram simultaneously for the same bot/database; a managed child waits asynchronously for an existing manual instance to exit, while a second manual launch exits with a warning. Different bots use separate locks and can run concurrently.
 
@@ -74,7 +74,7 @@ Required environment variables:
 - `TG_SYSTEM_ADMIN_BOT_TOKEN`
 - `TG_SYSTEM_OWNER_TELEGRAM_ID`
 
-Available commands include process control for Blackjack/Companion/Anonymous/CAPTCHA, whitelist management for Anonymous/CAPTCHA,
+Available commands include process control for Companion/Anonymous/CAPTCHA, whitelist management for Anonymous/CAPTCHA,
 global and per-bot blocks, CAPTCHA scores, per-user and per-bot activity statistics, host metrics, llama.cpp status (via `/model`), and
 verified SQLite backup creation and offline restore.
 
@@ -156,7 +156,7 @@ docker compose logs -f
 
 The Admin container receives only its own Telegram token and the settings it needs. Supervisor receives the worker configuration, then builds each child environment from an allowlist: shared database/logging settings, that bot's own `TG_SYSTEM_*` settings, required OS variables, and selected proxy/certificate/GPU runtime variables. Unrelated host secrets such as cloud or API keys are not inherited. Managed children also disable dotenv reload, preventing them from reading sibling bots' secrets from the shared local `.env` file.
 
-The stack starts Admin Bot and Supervisor. Start the user-facing bots from the owner-only Admin Bot using `/startbot blackjack`, `/startbot companion`, `/startbot anonymous`, or `/startbot captcha`. They can be stopped and restarted independently. A supervisor restart stops its child processes; after the stack returns, start the required bots again from Admin Bot.
+The stack starts Admin Bot and Supervisor. Start the user-facing bots from the owner-only Admin Bot using `/startbot companion`, `/startbot anonymous`, or `/startbot captcha`. They can be stopped and restarted independently. A supervisor restart stops its child processes; after the stack returns, start the required bots again from Admin Bot.
 
 Stop the stack without deleting persistent data:
 
