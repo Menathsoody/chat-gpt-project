@@ -372,6 +372,19 @@ class Database:
             )
             await connection.commit()
 
+            cursor = await connection.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"
+            )
+            applied_versions = [int(row["version"]) for row in await cursor.fetchall()]
+            await cursor.close()
+            supported_versions = [version for version, _ in _MIGRATIONS]
+            if applied_versions != supported_versions[:len(applied_versions)]:
+                raise RuntimeError(
+                    "SQLite database has an unsupported or non-contiguous migration "
+                    f"history: {applied_versions!r}; supported sequence is "
+                    f"{supported_versions!r}"
+                )
+
             for version, statements in _MIGRATIONS:
                 try:
                     # BEGIN IMMEDIATE serializes migration runners in other processes.
