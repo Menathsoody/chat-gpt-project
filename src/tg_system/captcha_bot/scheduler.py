@@ -132,7 +132,7 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                     )
                     logger.exception(
                         "Telegram permanently rejected CAPTCHA delivery to user %s; "
-                        "no further attempt will occur before the challenge expires",
+                        "retrying after a 30-minute backoff; the response timer starts after delivery",
                         telegram_id,
                     )
                     continue
