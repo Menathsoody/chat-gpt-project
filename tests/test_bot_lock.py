@@ -119,3 +119,35 @@ def test_lock_metadata_rejects_non_finite_timestamp(tmp_path):
     lock.owner_path.parent.mkdir(parents=True, exist_ok=True)
     lock.owner_path.write_text("123 inf", encoding="ascii")
     assert lock.read_owner_metadata() is None
+
+
+@pytest.mark.skipif(
+    not getattr(os, "O_NOFOLLOW", 0),
+    reason="O_NOFOLLOW is unavailable on this platform",
+)
+def test_lock_file_symlink_is_rejected(tmp_path):
+    target = tmp_path / "lock-target"
+    target.write_text("untouched", encoding="ascii")
+    lock = BotInstanceLock(tmp_path / "shared.sqlite3", "captcha")
+    lock.path.symlink_to(target)
+
+    with pytest.raises(OSError):
+        lock.try_acquire()
+
+    assert target.read_text(encoding="ascii") == "untouched"
+
+
+@pytest.mark.skipif(
+    not getattr(os, "O_NOFOLLOW", 0),
+    reason="O_NOFOLLOW is unavailable on this platform",
+)
+def test_owner_metadata_symlink_is_rejected_without_writing_target(tmp_path):
+    target = tmp_path / "owner-target"
+    target.write_text("untouched", encoding="ascii")
+    lock = BotInstanceLock(tmp_path / "shared.sqlite3", "captcha")
+    lock.owner_path.symlink_to(target)
+
+    with pytest.raises(OSError):
+        lock.try_acquire()
+
+    assert target.read_text(encoding="ascii") == "untouched"
