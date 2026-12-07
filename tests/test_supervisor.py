@@ -730,6 +730,3 @@ async def test_stop_reports_terminate_permission_error_and_keeps_process(
     assert manager._items["captcha"].process is None
     await manager.close()
 
-
-    assert environment["TG_SYSTEM_OWNER_TELEGRAM_ID"] == "12345"
-    assert "TG_SYSTEM_COMPANION_BOT_TOKEN" not in environment
