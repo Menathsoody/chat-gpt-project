@@ -143,16 +143,20 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                             exc.retry_after,
                         )
                     continue
-                except (TelegramForbiddenError, TelegramBadRequest):
-                    await service.mark_delivery_uncertain(
+                except (TelegramForbiddenError, TelegramBadRequest) as exc:
+                    retry_delay = timedelta(minutes=30)
+                    await service.defer_failed_delivery(
                         telegram_id,
                         challenge_number=number,
                         task_expires_at=expires_at,
+                        retry_delay=retry_delay,
                     )
-                    logger.exception(
-                        "Telegram permanently rejected CAPTCHA delivery to user %s; "
-                        "automatic resend disabled",
+                    logger.warning(
+                        "Telegram rejected CAPTCHA delivery to user %s (%s); "
+                        "the same challenge will be retried after %s minutes",
                         telegram_id,
+                        type(exc).__name__,
+                        int(retry_delay.total_seconds() // 60),
                     )
                     continue
                 except Exception:
