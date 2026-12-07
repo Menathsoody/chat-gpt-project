@@ -11,6 +11,11 @@ PROTECTED_BOTS = frozenset({"companion", "anonymous"})
 SPAM_BLOCK_REASON = "Global anti-spam: 10 messages in 2 seconds"
 
 
+def is_allowed_status(status: SpamStatus) -> bool:
+    """Only an explicitly allowed status may continue through a user handler."""
+    return status == "allowed"
+
+
 class SpamGuard:
     """Apply one shared message-rate threshold to non-CAPTCHA user bots."""
 
