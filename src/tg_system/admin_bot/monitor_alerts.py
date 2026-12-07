@@ -54,23 +54,25 @@ class CriticalMetricAlerts:
         gpu = snapshot.get("gpu")
         if isinstance(gpu, dict):
             metrics.append((
-                "gpu_temperature", "Температура GPU",
+                "gpu_temperature", "Максимальная температура GPU",
                 self._number(gpu.get("temperature_c")),
                 self._settings.monitor_gpu_temperature_c_threshold, " °C",
             ))
             metrics.append((
-                "gpu_utilization", "Загрузка GPU",
+                "gpu_utilization", "Максимальная загрузка GPU",
                 self._number(gpu.get("utilization_percent")),
                 self._settings.monitor_gpu_utilization_percent_threshold, "%",
             ))
-            used = self._number(gpu.get("vram_used_mib"))
-            total = self._number(gpu.get("vram_total_mib"))
-            vram_percent = (
-                used * 100.0 / total
-                if used is not None and total is not None and total > 0 else None
-            )
+            vram_percent = self._number(gpu.get("vram_percent"))
+            if vram_percent is None:
+                used = self._number(gpu.get("vram_used_mib"))
+                total = self._number(gpu.get("vram_total_mib"))
+                vram_percent = (
+                    used * 100.0 / total
+                    if used is not None and total is not None and total > 0 else None
+                )
             metrics.append((
-                "gpu_vram", "Использование VRAM", vram_percent,
+                "gpu_vram", "Максимальное использование VRAM на одной GPU", vram_percent,
                 self._settings.monitor_gpu_vram_percent_threshold, "%",
             ))
 
