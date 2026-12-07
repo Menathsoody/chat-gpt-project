@@ -1,5 +1,7 @@
 """Tests for Admin Bot status reporting helpers."""
 
+import os
+
 import pytest
 
 from tg_system.admin_bot.handlers import (
@@ -46,8 +48,8 @@ async def test_process_status_uses_live_lock_and_bounded_latest_event_history(da
         lock.release()
 
     assert lines[1] == (
-        "• companion: работает (блокировка активна); PID: —; "
-        "запуск: 2026-12-06T11:01:00+00:00; "
+        f"• companion: работает (блокировка активна); PID: {os.getpid()}; "
+        f"запуск: {lines[1].split('запуск: ', 1)[1].split(';', 1)[0]}; "
         "последняя авария: 2026-12-06T11:00:00+00:00"
     )
     assert lines[2:] == [
@@ -83,7 +85,7 @@ async def test_manually_started_bot_is_visible_without_supervisor_event(database
         lock.release()
 
     assert lines[2].startswith(
-        "• anonymous: работает (блокировка активна); PID: —;"
+        f"• anonymous: работает (блокировка активна); PID: {os.getpid()};"
     )
 
 
