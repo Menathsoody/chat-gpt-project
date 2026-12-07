@@ -213,6 +213,18 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
                )
            WHERE task_status = 'active' AND task_message_id IS NOT NULL""",
     )),
+    (12, (
+        """ALTER TABLE captcha_state ADD COLUMN delivery_state TEXT NOT NULL
+            DEFAULT 'pending'
+            CHECK (delivery_state IN ('pending', 'sending', 'delivered', 'uncertain'))""",
+        """UPDATE captcha_state SET delivery_state = CASE
+            WHEN task_status = 'active' AND task_delivered_at IS NOT NULL
+                THEN 'delivered'
+            WHEN task_status = 'active'
+                THEN 'uncertain'
+            ELSE 'pending'
+        END""",
+    )),
 )
 
  
