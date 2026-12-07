@@ -167,7 +167,10 @@ def restore_database(backup_path: Path, database_path: Path) -> Path | None:
     connection in another process cannot be safely redirected by replacing a file.
     """
     backup_path = backup_path.expanduser().resolve(strict=True)
-    database_path = database_path.expanduser().resolve()
+    database_path = database_path.expanduser()
+    if database_path.is_symlink():
+        raise ValueError("Database destination must not be a symlink")
+    database_path = database_path.resolve()
     if not backup_path.is_file():
         raise ValueError("Backup path must point to a regular file")
     if backup_path == database_path:
