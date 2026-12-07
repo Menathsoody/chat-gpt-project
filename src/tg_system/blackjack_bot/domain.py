@@ -1,5 +1,6 @@
 """Pure game rules for the single-player, no-stakes card game."""
 from __future__ import annotations
+
 import random
 from dataclasses import dataclass, field
 from typing import Literal
@@ -10,21 +11,36 @@ SUITS: tuple[Suit, ...] = ("♠", "♥", "♦", "♣")
 RANKS = ("2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A")
 ITEMS: tuple[Item, ...] = ("syringe", "dice", "cheater", "scissors")
 EVENTS = ("target_17", "open_cards", "double_price", "three_cards")
-EVENT_LABELS = {"target_17": "Игра до 17", "open_cards": "Открытые карты",
-                "double_price": "Двойная цена", "three_cards": "Три карты"}
-ITEM_LABELS = {"syringe": "Шприц (+2 фишки)", "dice": "Кости",
-               "cheater": "Шулер", "scissors": "Ножницы"}
+EVENT_LABELS = {
+    "target_17": "Игра до 17",
+    "open_cards": "Открытые карты",
+    "double_price": "Двойная цена",
+    "three_cards": "Три карты",
+}
+ITEM_LABELS = {
+    "syringe": "Шприц (+2 фишки)",
+    "dice": "Кости",
+    "cheater": "Шулер",
+    "scissors": "Ножницы",
+}
+
 
 @dataclass(slots=True)
 class Card:
     rank: str
     suit: Suit
+
     @property
     def value(self) -> int:
-        if self.rank in {"J", "Q", "K"}: return 10
-        if self.rank == "A": return 11
+        if self.rank in {"J", "Q", "K"}:
+            return 10
+        if self.rank == "A":
+            return 11
         return int(self.rank)
-    def display(self) -> str: return f"{self.rank}{self.suit}"
+
+    def display(self) -> str:
+        return f"{self.rank}{self.suit}"
+
 
 @dataclass(slots=True)
 class Player:
@@ -35,6 +51,7 @@ class Player:
     is_human: bool = False
     inventory: list[Item] = field(default_factory=list)
     bust_limit: int = 25
+
     @property
     def total(self) -> int:
         total = sum(card.value for card in self.cards)
@@ -43,8 +60,11 @@ class Player:
             total -= 10
             aces -= 1
         return total
+
     @property
-    def busted(self) -> bool: return self.total > self.bust_limit
+    def busted(self) -> bool:
+        return self.total > self.bust_limit
+
 
 @dataclass(slots=True)
 class Game:
@@ -59,33 +79,48 @@ class Game:
     pending_cards: list[Card] = field(default_factory=list)
     event_name: str | None = None
     revealed: bool = False
+
     @property
-    def human(self) -> Player: return self.players[0]
+    def human(self) -> Player:
+        return self.players[0]
+
     @property
     def current_player(self) -> Player | None:
-        if self.phase != "playing" or self.turn_index >= len(self.players): return None
+        if self.phase != "playing" or self.turn_index >= len(self.players):
+            return None
         return self.players[self.turn_index]
+
 
 def build_deck() -> list[Card]:
     deck = [Card(rank, suit) for suit in SUITS for rank in RANKS]
     random.shuffle(deck)
     return deck
 
+
 def draw(game: Game) -> Card:
-    if not game.deck: raise ValueError("Колода закончилась")
+    if not game.deck:
+        raise ValueError("Колода закончилась")
     return game.deck.pop()
 
+
 def round_damage(round_number: int) -> int:
-    if round_number < 1: raise ValueError("Номер раунда должен быть положительным")
+    """Fixed damage by round: 1 for rounds 1–3, 2 for 4–7, 3 for 8–11."""
+    if round_number < 1:
+        raise ValueError("Номер раунда должен быть положительным")
     return 1 + round_number // 4
+
 
 def start_game(telegram_id: int, opponent_count: int = 3) -> Game:
     if telegram_id <= 0 or opponent_count not in (1, 3):
         raise ValueError("Нужен положительный Telegram ID и 1 или 3 соперника")
-    players = [Player("Вы", is_human=True)] + [Player(f"Соперник {i}") for i in range(1, opponent_count + 1)]
+    players = [Player("Вы", is_human=True)] + [
+        Player(f"Соперник {index}") for index in range(1, opponent_count + 1)
+    ]
     game = Game(telegram_id, 1, players, build_deck())
-    for player in game.players: player.cards.extend((draw(game), draw(game)))
+    for player in game.players:
+        player.cards.extend((draw(game), draw(game)))
     return game
+
 
 def hit(game: Game) -> Card:
     player = game.current_player
@@ -98,7 +133,9 @@ def hit(game: Game) -> Card:
         game.turn_index += 1
     return card
 
+
 def finish_round(game: Game) -> None:
+    """Run AI turns after the human has stood or busted."""
     if game.phase != "playing" or game.turn_index == 0:
         raise ValueError("Сначала завершите свой ход")
     while game.turn_index < len(game.players):
@@ -111,116 +148,182 @@ def finish_round(game: Game) -> None:
         game.turn_index += 1
     game.phase = "round_over"
 
+
 def stand(game: Game) -> None:
     player = game.current_player
-    if player is None or not player.is_human or game.pending_choice is not None:
+    if (
+        player is None
+        or not player.is_human
+        or game.pending_choice is not None
+    ):
         raise ValueError("Сейчас нельзя завершить ход")
     player.active = False
     game.turn_index += 1
     finish_round(game)
 
+
 def resolve_round(game: Game) -> dict[str, object]:
-    if game.phase != "round_over": raise ValueError("Раунд ещё не завершён")
-    scores = [p.total for p in game.players if not p.busted and p.chips > 0]
-    leader = max(scores, default=0)
+    if game.phase != "round_over":
+        raise ValueError("Раунд ещё не завершён")
+
+    valid_scores = [
+        player.total
+        for player in game.players
+        if not player.busted and player.chips > 0
+    ]
+    leader_score = max(valid_scores, default=0)
     damage = round_damage(game.round_number)
-    if game.event_name == "double_price": damage *= 2
+    if game.event_name == "double_price":
+        damage *= 2
+
     losses: dict[str, int] = {}
     for player in game.players:
-        loss = 4 if player.busted else damage if player.chips > 0 and player.total < leader else 0
-        actual = min(player.chips, loss)
-        player.chips -= actual
-        losses[player.name] = actual
-        if player.chips <= 0: player.active = False
-        if actual and not player.is_human and len(player.inventory) < 4:
-            player.inventory.append(random.choice(random.sample(list(ITEMS), k=2)))
+        if player.busted:
+            loss = 4
+        elif player.chips > 0 and player.total < leader_score:
+            loss = damage
+        else:
+            loss = 0
+
+        actual_loss = min(player.chips, loss)
+        player.chips -= actual_loss
+        losses[player.name] = actual_loss
+        if player.chips <= 0:
+            player.active = False
+
+        if actual_loss and not player.is_human and len(player.inventory) < 4:
+            offered = random.sample(list(ITEMS), k=2)
+            player.inventory.append(random.choice(offered))
+
     if losses["Вы"] and len(game.human.inventory) < 4:
         game.pending_items = random.sample(list(ITEMS), k=2)
         game.phase = "item_choice"
     else:
         game.pending_items.clear()
         game.phase = "round_over"
+
     if game.phase == "round_over" and sum(p.chips > 0 for p in game.players) <= 1:
         game.phase = "finished"
+
     return {"damage": damage, "losses": losses}
 
+
 def choose_item(game: Game, item: Item) -> None:
-    if game.phase != "item_choice" or item not in game.pending_items or len(game.human.inventory) >= 4:
+    if (
+        game.phase != "item_choice"
+        or item not in game.pending_items
+        or len(game.human.inventory) >= 4
+    ):
         raise ValueError("Этот предмет сейчас недоступен")
     game.human.inventory.append(item)
     game.pending_items.clear()
-    game.phase = "finished" if sum(p.chips > 0 for p in game.players) <= 1 else "round_over"
+    game.phase = (
+        "finished" if sum(p.chips > 0 for p in game.players) <= 1 else "round_over"
+    )
+
 
 def use_item(game: Game, item: Item) -> list[Card] | None:
-    if game.phase != "playing" or game.turn_index != 0 or game.pending_choice is not None or item not in game.human.inventory:
+    if (
+        game.phase != "playing"
+        or game.turn_index != 0
+        or game.pending_choice is not None
+        or item not in game.human.inventory
+    ):
         raise ValueError("Предмет можно использовать только в свой ход")
+
     if item == "syringe":
         game.human.chips += 2
         game.human.inventory.remove(item)
         return None
+
     if item == "dice":
-        if len(game.deck) < 2: raise ValueError("В колоде недостаточно карт")
+        if len(game.deck) < 2:
+            raise ValueError("В колоде недостаточно карт")
         game.pending_cards = [draw(game), draw(game)]
         game.pending_choice = "dice"
         return list(game.pending_cards)
+
     if item == "scissors":
-        if not game.human.cards: raise ValueError("Нет карты для удаления")
+        if not game.human.cards:
+            raise ValueError("Нет карты для удаления")
         game.pending_choice = "scissors"
         return list(game.human.cards)
+
     if item == "cheater":
-        if not any(p.chips > 0 for p in game.players[1:]): raise ValueError("Нет активного соперника")
+        targets = [player for player in game.players[1:] if player.chips > 0]
+        if not targets:
+            raise ValueError("Нет активного соперника")
         game.pending_choice = "cheater"
         return []
+
     raise ValueError("Неизвестный предмет")
 
+
 def choose_card(game: Game, index: int) -> Card:
-    if game.phase != "playing" or game.turn_index != 0: raise ValueError("Сейчас нельзя выбирать карту")
+    if game.phase != "playing" or game.turn_index != 0:
+        raise ValueError("Сейчас нельзя выбирать карту")
+
     if game.pending_choice == "dice":
-        if index not in (0, 1) or len(game.pending_cards) != 2: raise ValueError("Неверный выбор карты")
+        if index not in (0, 1) or len(game.pending_cards) != 2:
+            raise ValueError("Неверный выбор карты")
         chosen = game.pending_cards[index]
         game.human.cards.append(chosen)
         game.pending_cards.clear()
         game.pending_choice = None
         game.human.inventory.remove("dice")
         return chosen
+
     if game.pending_choice == "scissors":
-        if not 0 <= index < len(game.human.cards): raise ValueError("Неверный номер карты")
+        if not 0 <= index < len(game.human.cards):
+            raise ValueError("Неверный номер карты")
         removed = game.human.cards.pop(index)
         game.pending_choice = None
         game.human.inventory.remove("scissors")
         return removed
+
     raise ValueError("Сейчас нет выбора карты")
 
+
 def choose_target(game: Game, index: int) -> Card:
-    if game.phase != "playing" or game.turn_index != 0 or game.pending_choice != "cheater":
+    if (
+        game.phase != "playing"
+        or game.turn_index != 0
+        or game.pending_choice != "cheater"
+    ):
         raise ValueError("Сейчас нельзя выбирать соперника")
-    targets = [p for p in game.players[1:] if p.chips > 0]
-    if not 0 <= index < len(targets): raise ValueError("Неверный соперник")
+    targets = [player for player in game.players[1:] if player.chips > 0]
+    if not 0 <= index < len(targets):
+        raise ValueError("Неверный соперник")
     card = draw(game)
     targets[index].cards.append(card)
     game.pending_choice = None
     game.human.inventory.remove("cheater")
     return card
 
+
 def next_round(game: Game) -> bool:
-    if game.phase != "round_over": raise ValueError("Сначала завершите текущий раунд")
-    if sum(p.chips > 0 for p in game.players) <= 1:
+    if game.phase != "round_over":
+        raise ValueError("Сначала завершите текущий раунд")
+    if sum(player.chips > 0 for player in game.players) <= 1:
         game.phase = "finished"
         return False
+
     game.round_number += 1
     game.event_name = random.choice(EVENTS) if game.round_number % 4 == 0 else None
     game.revealed = game.event_name == "open_cards"
-    limit = 17 if game.event_name == "target_17" else 25
+    bust_limit = 17 if game.event_name == "target_17" else 25
     game.deck = build_deck()
     game.turn_index = 0
     game.pending_choice = None
     game.pending_cards.clear()
+
     for player in game.players:
         player.cards.clear()
         player.active = player.chips > 0
-        player.bust_limit = limit
+        player.bust_limit = bust_limit
         if player.active:
-            count = 3 if game.event_name == "three_cards" else 2
-            player.cards.extend(draw(game) for _ in range(count))
+            initial_cards = 3 if game.event_name == "three_cards" else 2
+            player.cards.extend(draw(game) for _ in range(initial_cards))
+
     game.phase = "playing"
     return True
