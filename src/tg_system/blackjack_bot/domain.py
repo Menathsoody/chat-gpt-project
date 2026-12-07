@@ -105,7 +105,7 @@ def draw(game: Game) -> Card:
 
 
 def round_damage(round_number: int) -> int:
-    """Fixed damage by round: 1 for rounds 1–3, 2 for 4–7, 3 for 8–11."""
+    """Return fixed round damage: +1 every four rounds, starting at 1."""
     if round_number < 1:
         raise ValueError("Номер раунда должен быть положительным")
     return 1 + round_number // 4

@@ -87,10 +87,16 @@ def test_losing_player_takes_round_damage_not_score_difference() -> None:
     assert result["losses"] == {"Вы": 0, "Соперник 1": 2}
 
 
-def test_double_price_doubles_round_damage_only() -> None:
+@pytest.mark.parametrize(
+    ("round_number", "expected_damage"),
+    [(1, 2), (4, 4)],
+)
+def test_double_price_doubles_round_damage_only(
+    round_number: int, expected_damage: int
+) -> None:
     game = Game(
         telegram_id=12345,
-        round_number=4,
+        round_number=round_number,
         players=[
             Player("Вы", cards=[Card("10", "♠"), Card("10", "♥")], is_human=True),
             Player("Соперник 1", cards=[Card("10", "♦"), Card("9", "♣")]),
@@ -101,8 +107,30 @@ def test_double_price_doubles_round_damage_only() -> None:
         event_name="double_price",
     )
     result = resolve_round(game)
-    assert result["damage"] == 4
-    assert result["losses"] == {"Вы": 0, "Соперник 1": 4}
+    assert result["damage"] == expected_damage
+    assert result["losses"] == {"Вы": 0, "Соперник 1": expected_damage}
+
+
+def test_double_price_does_not_double_the_four_chip_bust_penalty() -> None:
+    game = Game(
+        telegram_id=12345,
+        round_number=1,
+        players=[
+            Player(
+                "Вы",
+                cards=[Card("10", "♠"), Card("10", "♥"), Card("6", "♦")],
+                is_human=True,
+            ),
+            Player("Соперник 1", cards=[Card("10", "♦"), Card("10", "♣")]),
+        ],
+        deck=[],
+        turn_index=2,
+        phase="round_over",
+        event_name="double_price",
+    )
+    result = resolve_round(game)
+    assert result["damage"] == 2
+    assert result["losses"] == {"Вы": 4, "Соперник 1": 0}
 
 
 @pytest.mark.parametrize(
