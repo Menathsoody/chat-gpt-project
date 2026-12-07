@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
-from tg_system.supervisor import __main__ as supervisor_main
+from tg_system.core.config import Settings\nfrom tg_system.supervisor import __main__ as supervisor_main
 from tg_system.supervisor.lock import (
     SupervisorAlreadyRunningError,
     SupervisorInstanceLock,
@@ -832,3 +832,50 @@ async def test_stop_reports_terminate_permission_error_and_keeps_process(
     assert stopped.pid is None
     assert manager._items["captcha"].process is None
     await manager.close()
+
+
+def test_child_environment_includes_selected_settings_loaded_from_dotenv(
+    database, monkeypatch
+):
+    for key in (
+        "TG_SYSTEM_DATABASE_PATH",
+        "TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS",
+        "TG_SYSTEM_LOG_LEVEL",
+        "TG_SYSTEM_ANONYMOUS_BOT_TOKEN",
+        "TG_SYSTEM_COMPANION_BOT_TOKEN",
+        "TG_SYSTEM_COMPANION_API_KEY",
+        "TG_SYSTEM_ADMIN_BOT_TOKEN",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    settings = Settings(
+        _env_file=None,
+        database_path=Path("/dotenv/data.sqlite3"),
+        sqlite_busy_timeout_ms=7000,
+        log_level="DEBUG",
+        anonymous_bot_token="anonymous-from-dotenv",
+        companion_bot_token="companion-from-dotenv",
+        companion_api_key="companion-model-key",
+        admin_bot_token="admin-secret-not-for-workers",
+    )
+    manager = ProcessManager(database, default_registry(), settings=settings)
+
+    anonymous = manager._child_environment(
+        default_registry()["anonymous"], manager._settings_environment
+    )
+    companion = manager._child_environment(
+        default_registry()["companion"], manager._settings_environment
+    )
+
+    assert anonymous["TG_SYSTEM_DATABASE_PATH"] == "/dotenv/data.sqlite3"
+    assert anonymous["TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS"] == "7000"
+    assert anonymous["TG_SYSTEM_LOG_LEVEL"] == "DEBUG"
+    assert anonymous["TG_SYSTEM_ANONYMOUS_BOT_TOKEN"] == "anonymous-from-dotenv"
+    assert "TG_SYSTEM_COMPANION_BOT_TOKEN" not in anonymous
+    assert "TG_SYSTEM_COMPANION_API_KEY" not in anonymous
+    assert "TG_SYSTEM_ADMIN_BOT_TOKEN" not in anonymous
+    assert companion["TG_SYSTEM_COMPANION_BOT_TOKEN"] == "companion-from-dotenv"
+    assert companion["TG_SYSTEM_COMPANION_API_KEY"] == "companion-model-key"
+    assert "TG_SYSTEM_ANONYMOUS_BOT_TOKEN" not in companion
+    assert "TG_SYSTEM_ADMIN_BOT_TOKEN" not in companion
+    assert anonymous["TG_SYSTEM_DISABLE_DOTENV"] == "1"
