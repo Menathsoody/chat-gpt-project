@@ -4,6 +4,7 @@ Stop every application process that can access the database before running this 
 """
 
 import argparse
+import asyncio
 import logging
 import os
 import sqlite3
@@ -12,6 +13,8 @@ from collections.abc import Iterator
 from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+
+from aiogram import Bot
 
 from tg_system.core.bot_lock import BotInstanceLock
 from tg_system.core.config import get_settings
@@ -228,6 +231,22 @@ def restore_database(backup_path: Path, database_path: Path) -> Path | None:
             temporary.unlink(missing_ok=True)
 
 
+async def _notify_owner(settings, text: str) -> None:
+    """Send a best-effort restore result after all database locks are released."""
+    if not settings.admin_bot_token or settings.owner_telegram_id is None:
+        logger.warning(
+            "Restore result was not sent to Telegram: Admin Bot token or owner ID is missing"
+        )
+        return
+    bot = Bot(token=settings.admin_bot_token)
+    try:
+        await bot.send_message(settings.owner_telegram_id, text[:3500])
+    except Exception:
+        logger.exception("Could not send database restore result to the owner")
+    finally:
+        await bot.session.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Restore a verified tg-system SQLite backup while all services are stopped."
@@ -245,11 +264,22 @@ def main() -> None:
     try:
         safety_copy = restore_database(args.backup, settings.database_path)
     except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
+        error = f"Восстановление базы данных не выполнено: {exc}"
+        print(error)
+        try:
+            asyncio.run(_notify_owner(settings, error))
+        except Exception:
+            logger.exception("Restore failure notification could not be completed")
         parser.exit(1, f"Restore failed: {exc}\n")
 
-    print(f"Database restored successfully: {settings.database_path}")
+    result = f"База данных успешно восстановлена из резервной копии: {args.backup.name}."
     if safety_copy is not None:
-        print(f"Pre-restore safety copy: {safety_copy}")
+        result += f" Предыдущая база сохранена: {safety_copy.name}."
+    print(result)
+    try:
+        asyncio.run(_notify_owner(settings, result))
+    except Exception:
+        logger.exception("Restore success notification could not be completed")
 
 
 if __name__ == "__main__":

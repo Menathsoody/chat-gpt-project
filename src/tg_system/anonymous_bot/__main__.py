@@ -34,7 +34,11 @@ async def _run() -> None:
         await database.open()
         await activity.recover_stale_sessions()
         bot = Bot(token=settings.anonymous_bot_token)
-        anonymous_service = AnonymousService(database)
+        anonymous_service = AnonymousService(
+            database,
+            outbox_max_pending=settings.anonymous_outbox_max_pending,
+            max_recipients=settings.anonymous_max_recipients,
+        )
         recovery = await recover_pending_deliveries(bot, anonymous_service)
         logging.getLogger(__name__).info(
             "Anonymous delivery recovery completed: %s", recovery

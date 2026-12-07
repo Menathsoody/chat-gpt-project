@@ -37,6 +37,16 @@ Linux/macOS:
 
 Не отправляй `.env` в Git и не вставляй реальные токены в исходный код.
 
+## Обновление проекта
+
+Пошаговая инструкция безопасного обновления (резервная копия, остановка процессов, получение изменений, миграции БД, Docker и откат) находится в [docs/update.md](docs/update.md).
+
+## Мониторинг и резервные копии
+
+Admin Bot периодически проверяет доступные показатели CPU, RAM, максимальную температуру доступных датчиков, температуру GPU и заполнение VRAM. Уведомления отправляются после двух последовательных критических измерений; повторные сообщения ограничены cooldown. Пороговые значения и интервал настраиваются через `TG_SYSTEM_MONITOR_*` в `.env`. Недоступные датчики пропускаются, а не трактуются как нулевые значения.
+
+После успешной проверки новой резервной копии Admin Bot удаляет только автоматически созданные файлы формата `tg_system_YYYYMMDDTHHMMSSffffffZ.sqlite3`, оставляя не более 30 копий не старше 30 дней по умолчанию. Самая новая копия сохраняется всегда. Safety-копии перед восстановлением и прочие файлы не затрагиваются. Параметры: `TG_SYSTEM_BACKUP_RETENTION_DAYS` и `TG_SYSTEM_BACKUP_MAX_COUNT`.
+
 ## Проверки
 
     pytest
@@ -49,7 +59,7 @@ Linux/macOS:
 
 ## Process Supervisor
 
-The supervisor is a separate process responsible for the lifecycle of the three supported user-facing bots (AI Companion, Anonymous and CAPTCHA). It accepts only validated `start`, `stop`, and `restart` commands from the SQLite-backed command queue.
+The supervisor is a separate process responsible for the lifecycle of all four user-facing bots (AI Companion, Anonymous, CAPTCHA and Blackjack). It accepts only validated `start`, `stop`, and `restart` commands from the SQLite-backed command queue.
 
 Run it from the project root after installing the package:
 
@@ -116,7 +126,7 @@ Anonymous Bot работает отдельным процессом:
 python -m tg_system.anonymous_bot
 ```
 
-Владелец добавляет участника в whitelist командой Admin Bot `/add anonymous <telegram_id>`. Участник должен самостоятельно открыть Anonymous Bot и выполнить `/start`, после чего может отправлять обычные текстовые сообщения. Каждое сообщение рассылается другим активным участникам, но не автору. Серверная SQLite-транзакция ограничивает отправку одним сообщением в минуту. Исходящие копии ограничены 20 отправками в секунду глобально и интервалом не менее 1,05 секунды на одного получателя. Это защищает от Telegram rate limits, но при одновременной максимальной активности большого числа участников доставка может задерживаться; политика ограниченной очереди и отказа при перегрузке ещё требует отдельного согласования.
+Владелец добавляет участника в whitelist командой Admin Bot `/add anonymous <telegram_id>`. Участник должен самостоятельно открыть Anonymous Bot и выполнить `/start`, после чего может отправлять обычные текстовые сообщения. Каждое сообщение рассылается другим активным участникам, но не автору. Серверная SQLite-транзакция ограничивает отправку одним сообщением в минуту. Исходящие копии ограничены 20 отправками в секунду глобально и интервалом не менее 1,05 секунды на одного получателя. Очередь ограничена параметрами `TG_SYSTEM_ANONYMOUS_OUTBOX_MAX_PENDING` (по умолчанию 5000 заданий) и `TG_SYSTEM_ANONYMOUS_MAX_RECIPIENTS` (по умолчанию 100 получателей на сообщение). Если лимит превышен, сообщение целиком отклоняется до записи в БД и обновления минутного rate limit; бот сообщает отправителю, что сообщение не принято и не будет доставлено позже. Очередь учитывает задания `pending` и `sending`.
 
 Ответы через Telegram Reply сопоставляются с внутренними сообщениями по сохранённой паре «получатель + Telegram message_id». Для каждого получателя используется именно его собственный ID копии исходного сообщения; если копии нет, бот не создаёт ложную reply-связь. Каждая отправка сначала атомарно записывается в SQLite outbox со статусом `pending`, затем перед сетевым запросом переводится в `sending`; успешная отправка и Reply-связь фиксируются одной транзакцией как `sent`. Перед каждой отправкой право получателя повторно проверяется по текущему whitelist и блокировкам; удалённые или заблокированные участники не получают оставшиеся в очереди копии. После перезапуска бот автоматически продолжает только `pending`-задания. Задания, оставшиеся в `sending` после аварии, переводятся в `uncertain` и не отправляются повторно автоматически, чтобы не создавать дубликаты. Однозначные Telegram-отказы записываются как `failed`. Если Telegram вернул message_id, но запись связи временно не удалась, бот сохраняет известный ID в outbox и пытается восстановить Reply-связь при следующем запуске. Ошибка доставки одному участнику не останавливает отправку остальным.
 
@@ -131,7 +141,7 @@ Supervisor запускает процесс командой `/startbot anonymo
 
 ## Docker deployment
 
-Docker Compose runs Admin Bot and Supervisor in separate containers. Supervisor starts and monitors the three independent bot processes inside its container. The Admin Bot and child bots share one named Docker volume for the SQLite database.
+Docker Compose runs Admin Bot and Supervisor in separate containers. Supervisor starts and monitors the four independent bot processes (AI Companion, Anonymous, CAPTCHA and Blackjack) inside its container. The Admin Bot and child bots share one named Docker volume for the SQLite database.
 
 Prerequisites:
 - Docker Engine and the Docker Compose v2 plugin.
@@ -172,10 +182,10 @@ The Admin Bot creates consistent, integrity-checked backups with `/backup`. Rest
 
 For Docker deployments, place the backup in the project's `backups` directory and, while the stack is down, run:
 ```bash
-docker compose run --rm --no-deps supervisor python -m tg_system.core.restore_backup --backup /backups/your-backup.sqlite3 --confirm RESTORE
+docker compose run --rm --no-deps admin python -m tg_system.core.restore_backup --backup /backups/your-backup.sqlite3 --confirm RESTORE
 ```
 
-The restore utility checks SQLite integrity, foreign-key consistency, the complete migration history, and the exact schema expected by this application. Unexpected tables, indexes, views, or triggers are rejected. Before touching the database, it acquires the OS locks used by Supervisor and all four bot processes, including Admin Bot; it refuses to continue if any service is running and holds those locks until the replacement finishes. If a database already exists, it first creates a timestamped `.pre-restore-*.sqlite3` safety copy in the persistent data directory. A failed validation leaves the configured database untouched. The Docker Admin service writes backups to the host-mounted `./backups` directory using `TG_SYSTEM_BACKUP_DIRECTORY=/backups`; Supervisor mounts the same directory read-only at `/backups` for restore operations.
+The restore utility checks SQLite integrity, foreign-key consistency, the complete migration history, and the exact schema expected by this application. After the restore attempt it sends the success/failure result to the owner through Telegram when Admin Bot credentials are available; the console and logs remain the fallback if notification delivery fails. Unexpected tables, indexes, views, or triggers are rejected. Before touching the database, it acquires the OS locks used by Supervisor and all four bot processes, including Admin Bot; it refuses to continue if any service is running and holds those locks until the replacement finishes. If a database already exists, it first creates a timestamped `.pre-restore-*.sqlite3` safety copy in the persistent data directory. A failed validation leaves the configured database untouched. The Docker Admin service writes backups to the host-mounted `./backups` directory using `TG_SYSTEM_BACKUP_DIRECTORY=/backups`; Supervisor mounts the same directory read-only at `/backups` for restore operations.
 
 ### llama.cpp connection from Docker
 

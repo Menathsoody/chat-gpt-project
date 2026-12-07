@@ -5,7 +5,7 @@ import logging
 
 from aiogram import Bot, Router
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandStart
 from aiogram.types import Message
 
 from tg_system.anonymous_bot.service import AnonymousService
@@ -313,6 +313,16 @@ def build_router(
             "Ограничение: одно сообщение в минуту."
         )
 
+    @router.message(Command("help"))
+    async def help_command(message: Message) -> None:
+        if message.chat.type == "private":
+            await message.answer(
+                "Отправляй обычный текст — он будет доставлен другим активным участникам "
+                "анонимно. Можно отвечать через Reply на копию сообщения от бота. "
+                "Ограничение — одно сообщение в минуту; при переполнении очереди сообщение "
+                "отклоняется и не ставится в ожидание. Команды: /start, /help."
+            )
+
     @router.message()
     async def relay(message: Message, bot: Bot) -> None:
         if message.from_user is None or message.chat.type != "private":
@@ -330,7 +340,9 @@ def build_router(
             reply_to_telegram_message_id=reply_id,
         )
         status = result["status"]
-        if status not in {"forbidden", "empty", "too_long", "unknown_reply", "rate_limited"}:
+        if status not in {
+            "forbidden", "empty", "too_long", "unknown_reply", "rate_limited", "overloaded"
+        }:
             await activity.touch(message.from_user.id)
         if status == "forbidden":
             await message.answer(
@@ -352,6 +364,19 @@ def build_router(
         if status == "rate_limited":
             await message.answer(
                 f"Подожди ещё {result['retry_after']} сек. перед следующим сообщением."
+            )
+            return
+        if status == "overloaded":
+            await message.answer(
+                "Очередь Anonymous перегружена или число получателей превышает лимит. "
+                "Сообщение не принято и не будет доставлено позже. Попробуй повторить "
+                "через некоторое время."
+            )
+            logger.warning(
+                "Anonymous admission rejected: queue_depth=%s capacity=%s recipients=%s "
+                "max_recipients=%s",
+                result["queue_depth"], result["queue_capacity"],
+                result["recipient_count"], result["max_recipients"],
             )
             return
 

@@ -4,6 +4,7 @@ import asyncio
 import logging
 
 from aiogram import Bot, Dispatcher
+from aiogram.types import BotCommand
 
 from tg_system.captcha_bot.handlers import build_router
 from tg_system.captcha_bot.scheduler import run_scheduler
@@ -39,6 +40,10 @@ async def _run() -> None:
         dispatcher = Dispatcher()
         service = CaptchaService(database)
         dispatcher.include_router(build_router(database, service, activity))
+        await bot.set_my_commands([
+            BotCommand(command="start", description="Подключиться к CAPTCHA"),
+            BotCommand(command="help", description="Правила и порядок заданий"),
+        ])
         scheduler = asyncio.create_task(
             run_scheduler(bot, service),
             name="captcha-scheduler",

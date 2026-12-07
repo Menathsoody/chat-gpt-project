@@ -363,3 +363,53 @@ async def test_rate_limit_clock_is_read_after_waiting_for_sqlite_lock(
         if transaction_open and first_transaction is not None:
             await first_transaction.__aexit__(None, None, None)
         await second.close()
+
+
+
+@pytest.mark.asyncio
+async def test_anonymous_rejects_message_when_outbox_capacity_would_be_exceeded(database):
+    await add_participants(database, 101, 202, 303)
+    bounded = AnonymousService(database, outbox_max_pending=1, max_recipients=10)
+
+    result = await bounded.prepare_message(101, "must not enter a full queue")
+
+    assert result["status"] == "overloaded"
+    assert result["queue_capacity"] == 1
+    assert result["recipient_count"] == 2
+    assert await bounded.admin_logs() == []
+    assert await bounded.pending_deliveries() == []
+    rate_limit = await database.fetch_one(
+        "SELECT last_message_at FROM anonymous_rate_limits WHERE telegram_id = ?",
+        (101,),
+    )
+    assert rate_limit is None
+
+
+@pytest.mark.asyncio
+async def test_anonymous_rejects_when_existing_backlog_would_exceed_capacity(database):
+    service = await add_participants(database, 101, 202, 303)
+    first = await service.prepare_message(101, "first message")
+    assert first["status"] == "accepted"
+
+    bounded = AnonymousService(database, outbox_max_pending=3, max_recipients=10)
+    result = await bounded.prepare_message(202, "second message")
+
+    assert result["status"] == "overloaded"
+    assert result["queue_depth"] == 2
+    assert result["queue_capacity"] == 3
+    logs = await bounded.admin_logs()
+    assert len(logs) == 1
+    assert logs[0]["text"] == "first message"
+
+
+@pytest.mark.asyncio
+async def test_anonymous_rejects_fanout_above_recipient_limit_without_persisting(database):
+    await add_participants(database, 101, 202, 303)
+    bounded = AnonymousService(database, outbox_max_pending=10, max_recipients=1)
+
+    result = await bounded.prepare_message(101, "too many recipients")
+
+    assert result["status"] == "overloaded"
+    assert result["max_recipients"] == 1
+    assert result["recipient_count"] == 2
+    assert await bounded.admin_logs() == []

@@ -183,7 +183,7 @@ SQLite — начальный вариант. Все процессы испол
 
 - Единственный администратор — владелец, проверка по Telegram ID из конфигурации.
 - Роли, пароли для администраторов и веб-панель не нужны.
-- Управляет запуском, остановкой, перезапуском и состоянием трёх зарегистрированных приложений (AI Companion, Anonymous и CAPTCHA), а также показывает состояние llama.cpp.
+- Управляет запуском, остановкой, перезапуском и состоянием четырёх зарегистрированных приложений (AI Companion, Anonymous, CAPTCHA и Blackjack), а также показывает состояние llama.cpp.
 - Управляет whitelist только Anonymous Bot и CAPTCHA Challenge.
 - Blackjack и AI Companion не включаются в whitelist.
 - Команды управления участниками: добавление, удаление, проверка, список; предусмотрена операция добавления во все списки, где whitelist существует.
@@ -338,7 +338,7 @@ Blackjack не использует whitelist и работает как сам�
 
 ## 13. Реализация Process Supervisor
 
-Реализован отдельный запускатель `python -m tg_system.supervisor`. Он использует allow-list из трёх зарегистрированных приложений (AI Companion, Anonymous и CAPTCHA) и запускает их через `asyncio.create_subprocess_exec` без shell. Команды Admin Bot передаются через таблицу `supervisor_commands`. Команда атомарно переводится из `pending` в `processing`; незавершённые команды возвращаются в очередь при следующем цикле мониторинга, поэтому восстановление работает как после перезапуска Supervisor, так и после временной ошибки записи результата. Семантика очереди — at-least-once: если действие процесса выполнено, но сохранение статуса `done` не удалось, действие может быть выполнено повторно. `start` и `stop` по возможности идемпотентны; `restart` при таком сбое может вызвать дополнительный перезапуск. Параметры остановки, опроса и ограниченного восстановления задаются через `TG_SYSTEM_SUPERVISOR_*`. Перед открытием БД Supervisor получает эксклюзивную межпроцессную блокировку рядом с файлом SQLite; второй экземпляр с тем же путём БД не запустится. ОС освобождает блокировку после завершения или аварийного выхода процесса.
+Реализован отдельный запускатель `python -m tg_system.supervisor`. Он использует allow-list из четырёх зарегистрированных приложений (AI Companion, Anonymous, CAPTCHA и Blackjack) и запускает их через `asyncio.create_subprocess_exec` без shell. Команды Admin Bot передаются через таблицу `supervisor_commands`. Команда атомарно переводится из `pending` в `processing`; незавершённые команды возвращаются в очередь при следующем цикле мониторинга, поэтому восстановление работает как после перезапуска Supervisor, так и после временной ошибки записи результата. Семантика очереди — at-least-once: если действие процесса выполнено, но сохранение статуса `done` не удалось, действие может быть выполнено повторно. `start` и `stop` по возможности идемпотентны; `restart` при таком сбое может вызвать дополнительный перезапуск. Параметры остановки, опроса и ограниченного восстановления задаются через `TG_SYSTEM_SUPERVISOR_*`. Перед открытием БД Supervisor получает эксклюзивную межпроцессную блокировку рядом с файлом SQLite; второй экземпляр с тем же путём БД не запустится. ОС освобождает блокировку после завершения или аварийного выхода процесса.
 
 Точки входа AI Companion, Anonymous и CAPTCHA реализованы как отдельные приложения и зарегистрированы в Supervisor. Admin Bot работает отдельно и передаёт команды через общую SQLite-очередь.
 
@@ -360,7 +360,7 @@ Blackjack не использует whitelist и работает как сам�
 
 Миграция №3 добавляет таблицу `captcha_scores`. Установка зависимости `psutil` нужна для переносимого мониторинга CPU/RAM/дисков. Для GPU используется только обнаруженный `nvidia-smi`.
 
-Не завершены в этом этапе: автоматические уведомления о критической нагрузке (пороговые значения в мастер-ТЗ не заданы) и политика хранения/очистки резервных копий. Запись активности уже подключена к пользовательским ботам; длительность открытой сессии оценивается по последнему сохранённому `last_seen_at`. После аварийного завершения процесса оставшиеся открытые сессии закрываются при следующем запуске этого бота, чтобы новая сессия не склеивалась со старой. Offline restore реализован отдельной CLI-командой и проверяет целостность, точную схему и блокировки процессов перед заменой БД.
+Автоматические уведомления о критической нагрузке и перегреве, а также политика хранения/очистки автоматических резервных копий реализованы и настраиваются через `.env`. Уведомления Admin Bot используют два последовательных измерения и cooldown; недоступные датчики не считаются нулевыми. Автоматическая очистка затрагивает только резервные копии с известным шаблоном имени и не удаляет safety-копии перед восстановлением. Запись активности уже подключена к пользовательским ботам; длительность открытой сессии оценивается по последнему сохранённому `last_seen_at`. После аварийного завершения процесса оставшиеся открытые сессии закрываются при следующем запуске этого бота, чтобы новая сессия не склеивалась со старой. Offline restore реализован отдельной CLI-командой, проверяет целостность, точную схему и блокировки процессов перед заменой БД и отправляет владельцу best-effort уведомление о результате, если доступны Telegram credentials.
 
 
 ## 15. Реализация CAPTCHA Challenge Bot
@@ -420,3 +420,11 @@ AI Companion can either connect to an externally managed llama.cpp server (`TG_S
 The command is configured through environment variables for GGUF path, executable, host/port, context size, GPU layer count, CPU threads, batch size, startup/shutdown deadlines, and optional server API key. The API base URL host/port is validated against the managed server bind address. GPU layer count defaults to `-1`, which delegates offload behavior to llama.cpp; actual VRAM fit depends on the selected GGUF quantization, context size, batch size, and hardware and must be checked on the target machine.
 
 The server binary and model weights are deliberately not bundled in the Python package or Docker image. They must be installed/provisioned separately. This avoids silently downloading large or hardware-specific binaries and weights. The default remains external mode so existing installations do not unexpectedly launch a model process.
+
+
+## 19. Дополнение: эксплуатационные требования
+
+- **Telegram command menus:** AI Companion, Anonymous и CAPTCHA публикуют `/start` и `/help` через `set_my_commands`; Blackjack и Admin Bot сохраняют свои отдельные списки команд.
+- **Anonymous backpressure:** атомарная транзакция проверяет число активных получателей и глубину outbox до сохранения сообщения. Лимиты задаются `TG_SYSTEM_ANONYMOUS_OUTBOX_MAX_PENDING` и `TG_SYSTEM_ANONYMOUS_MAX_RECIPIENTS`. При переполнении сообщение не принимается и не резервирует минутный rate limit.
+- **Backup retention:** после создания и проверки копии применяется ограничение по возрасту и количеству. Самая новая копия всегда сохраняется; safety-копии `.pre-restore-*` не удаляются этой политикой.
+- **Update procedure:** отдельная инструкция находится в `docs/update.md`; она описывает резервное копирование, обновление Git/Docker, применение миграций и восстановление.

@@ -1,7 +1,7 @@
 """Telegram handlers for the CAPTCHA Challenge bot."""
 
 from aiogram import Router
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandStart
 from aiogram.types import Message, ReplyParameters
 
 from tg_system.captcha_bot.service import CaptchaService
@@ -41,6 +41,15 @@ def build_router(database: Database, service: CaptchaService, activity: Activity
             "Ты подключён к CAPTCHA Challenge. Первое задание придёт автоматически "
             "через случайный интервал от 5 до 8 часов. На каждое задание даётся 30 минут."
         )
+
+    @router.message(Command("help"))
+    async def help_command(message: Message) -> None:
+        if message.chat.type == "private":
+            await message.answer(
+                "После /start задания приходят автоматически через случайные 5–8 часов. "
+                "На ответ даётся 30 минут; попытки не ограничены. За правильный ответ "
+                "начисляется 1 балл. Команды: /start, /help."
+            )
 
     @router.message()
     async def handle_answer(message: Message) -> None:

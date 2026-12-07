@@ -17,13 +17,19 @@ class AnonymousService:
         *,
         now: Callable[[], datetime] | None = None,
         rate_limit: timedelta = timedelta(minutes=1),
+        outbox_max_pending: int = 5000,
+        max_recipients: int = 100,
     ) -> None:
         if rate_limit <= timedelta(0):
             raise ValueError("Rate limit must be positive")
+        if outbox_max_pending < 1 or max_recipients < 1:
+            raise ValueError("Anonymous queue limits must be positive")
         self._database = database
         self._access = AccessService(database)
         self._now = now or (lambda: datetime.now(UTC))
         self._rate_limit = rate_limit
+        self._outbox_max_pending = outbox_max_pending
+        self._max_recipients = max_recipients
 
     async def register(self, telegram_id: int) -> bool:
         """Activate a participant only when whitelist and block rules permit it."""
@@ -102,6 +108,44 @@ class AnonymousService:
                 if allowed_at > now:
                     remaining = max(1, int((allowed_at - now).total_seconds() + 0.999))
                     return {"status": "rate_limited", "retry_after": remaining}
+
+            # Bound fan-out memory and the durable delivery backlog. The
+            # write transaction serializes admissions, preventing oversubscription.
+            cursor = await connection.execute(
+                """SELECT COUNT(*) AS total
+                   FROM anonymous_participants AS p
+                   JOIN whitelist_entries AS w
+                     ON w.telegram_id = p.telegram_id AND w.bot_name = 'anonymous'
+                   WHERE p.is_active = 1 AND p.telegram_id != ?
+                     AND NOT EXISTS (
+                       SELECT 1 FROM user_blocks AS b
+                       WHERE b.telegram_id = p.telegram_id
+                         AND (b.bot_name IS NULL OR b.bot_name = 'anonymous')
+                         AND (b.expires_at IS NULL OR b.expires_at > ?)
+                     )""",
+                (author_id, now_text),
+            )
+            recipient_count_row = await cursor.fetchone()
+            await cursor.close()
+            recipient_count = int(recipient_count_row["total"]) if recipient_count_row else 0
+            cursor = await connection.execute(
+                """SELECT COUNT(*) AS total FROM anonymous_delivery_outbox
+                   WHERE status IN ('pending', 'sending')"""
+            )
+            queue_row = await cursor.fetchone()
+            await cursor.close()
+            queue_depth = int(queue_row["total"]) if queue_row else 0
+            if (
+                recipient_count > self._max_recipients
+                or queue_depth + recipient_count > self._outbox_max_pending
+            ):
+                return {
+                    "status": "overloaded",
+                    "queue_depth": queue_depth,
+                    "queue_capacity": self._outbox_max_pending,
+                    "recipient_count": recipient_count,
+                    "max_recipients": self._max_recipients,
+                }
 
             cursor = await connection.execute(
                 """INSERT INTO anonymous_messages

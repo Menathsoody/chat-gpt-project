@@ -11,6 +11,7 @@ from aiogram.filters.command import CommandObject
 from aiogram.types import Message
 
 from tg_system.admin_bot.monitor import SystemMonitor
+from tg_system.core.backup_retention import prune_backups
 from tg_system.core.access import WHITELISTED_BOTS, AccessService
 from tg_system.core.bot_lock import BotInstanceLock
 from tg_system.core.database import Database
@@ -246,6 +247,9 @@ def build_router(
     owner_id: int,
     command_queue: SupervisorCommandQueue,
     backup_directory: Path,
+    *,
+    backup_retention_days: int = 30,
+    backup_max_count: int = 30,
 ) -> Router:
     router = Router(name="admin")
     access = AccessService(database)
@@ -596,7 +600,26 @@ def build_router(
                 "Не удалось создать или проверить резервную копию. Подробности в журнале."
             )
             return
-        await message.answer(f"Резервная копия создана и проверена: {saved.name}")
+        try:
+            removed = await asyncio.to_thread(
+                prune_backups,
+                backup_directory,
+                retention_days=backup_retention_days,
+                max_count=backup_max_count,
+            )
+        except Exception:
+            logging.getLogger(__name__).exception("Backup retention cleanup failed")
+            await message.answer(
+                f"Копия создана и проверена: {saved.name}. "
+                "Но автоматическая очистка старых копий не удалась; проверь журнал."
+            )
+            return
+        await message.answer(
+            f"Резервная копия создана и проверена: {saved.name}. "
+            f"Удалено старых копий: {removed}. "
+            f"Политика: не старше {backup_retention_days} дней, "
+            f"не более {backup_max_count} файлов."
+        )
 
     @router.message(Command("pc"), owner_filter)
     async def pc_status(message: Message) -> None:

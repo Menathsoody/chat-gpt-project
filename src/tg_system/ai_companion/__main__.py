@@ -5,6 +5,7 @@ import logging
 import signal
 
 from aiogram import Bot, Dispatcher
+from aiogram.types import BotCommand
 
 from tg_system.ai_companion.client import LlamaCppClient
 from tg_system.ai_companion.handlers import build_router
@@ -127,6 +128,10 @@ async def _run() -> None:
         )
         dispatcher = Dispatcher()
         dispatcher.include_router(build_router(service, activity, SpamGuard(database)))
+        await bot.set_my_commands([
+            BotCommand(command="start", description="Начать общение"),
+            BotCommand(command="help", description="Как пользоваться ботом"),
+        ])
         await service.start()
         await dispatcher.start_polling(
             bot,

@@ -42,7 +42,20 @@ class Settings(BaseSettings):
     blackjack_bot_token: str | None = None
     database_path: Path = Path("data/tg_system.sqlite3")
     backup_directory: Path = Path("backups")
+    backup_retention_days: PositiveInt = 30
+    backup_max_count: PositiveInt = 30
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    monitor_alerts_enabled: bool = True
+    monitor_interval_seconds: float = Field(default=30.0, gt=1, le=3600)
+    monitor_alert_cooldown_seconds: PositiveInt = 1800
+    monitor_alert_consecutive_samples: PositiveInt = 2
+    monitor_cpu_percent_threshold: float = Field(default=95.0, gt=0, le=100)
+    monitor_ram_percent_threshold: float = Field(default=95.0, gt=0, le=100)
+    monitor_temperature_c_threshold: float = Field(default=85.0, gt=0, le=150)
+    monitor_gpu_temperature_c_threshold: float = Field(default=85.0, gt=0, le=150)
+    monitor_gpu_vram_percent_threshold: float = Field(default=95.0, gt=0, le=100)
+    anonymous_outbox_max_pending: PositiveInt = 5000
+    anonymous_max_recipients: PositiveInt = 100
     sqlite_busy_timeout_ms: int = Field(default=5000, ge=0, le=120000)
     supervisor_poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
     supervisor_stop_timeout_seconds: float = Field(default=20.0, gt=0, le=300)

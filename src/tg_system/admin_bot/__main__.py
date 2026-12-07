@@ -7,6 +7,8 @@ from aiogram import Bot, Dispatcher
 from aiogram.types import BotCommand
 
 from tg_system.admin_bot.handlers import build_router
+from tg_system.admin_bot.monitor import SystemMonitor
+from tg_system.admin_bot.monitor_alerts import run_monitor_alerts
 from tg_system.core.bot_lock import BotAlreadyRunningError, BotInstanceLock
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
@@ -34,7 +36,14 @@ async def _run() -> None:
         registry = default_registry()
         queue = SupervisorCommandQueue(database, registry)
         dispatcher.include_router(
-            build_router(database, settings.owner_telegram_id, queue, settings.backup_directory)
+            build_router(
+                database,
+                settings.owner_telegram_id,
+                queue,
+                settings.backup_directory,
+                backup_retention_days=settings.backup_retention_days,
+                backup_max_count=settings.backup_max_count,
+            )
         )
         commands = [
             BotCommand(command="start", description="Открыть панель управления"),
@@ -58,10 +67,31 @@ async def _run() -> None:
             BotCommand(command="pc", description="Мониторинг компьютера"),
         ]
         await bot.set_my_commands(commands)
-        await dispatcher.start_polling(
-            bot,
-            allowed_updates=dispatcher.resolve_used_update_types(),
+        alert_task = (
+            asyncio.create_task(
+                run_monitor_alerts(
+                    bot,
+                    settings.owner_telegram_id,
+                    SystemMonitor(),
+                    settings,
+                ),
+                name="system-monitor-alerts",
+            )
+            if settings.monitor_alerts_enabled
+            else None
         )
+        try:
+            await dispatcher.start_polling(
+                bot,
+                allowed_updates=dispatcher.resolve_used_update_types(),
+            )
+        finally:
+            if alert_task is not None:
+                alert_task.cancel()
+                try:
+                    await alert_task
+                except asyncio.CancelledError:
+                    pass
     finally:
         try:
             if bot is not None:

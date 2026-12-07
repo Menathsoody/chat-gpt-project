@@ -3,7 +3,7 @@
 import logging
 
 from aiogram import Router
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandStart
 from aiogram.types import Message
 
 from tg_system.ai_companion.service import CompanionService, QueueFullError
@@ -43,6 +43,15 @@ def build_router(
             "Привет! Я готов общаться. Просто отправь мне сообщение. "
             "История диалога сохраняется отдельно для каждого пользователя."
         )
+
+    @router.message(Command("help"))
+    async def help_command(message: Message) -> None:
+        if message.chat.type == "private":
+            await message.answer(
+                "Просто отправь текстовое сообщение — я отвечу. "
+                "История диалога сохраняется отдельно для каждого пользователя. "
+                "Команды: /start, /help."
+            )
 
     @router.message()
     async def chat(message: Message) -> None:
