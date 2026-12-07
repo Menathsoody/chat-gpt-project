@@ -12,27 +12,55 @@ from tg_system.anonymous_bot.service import AnonymousService
 from tg_system.core.activity import ActivityTracker
 from tg_system.core.database import Database
 from tg_system.core.spam_guard import SpamGuard
+from tg_system.core.telegram_text import telegram_text_length
 
 logger = logging.getLogger(__name__)
 
 
 class _SendPacer:
-    """Serialize outbound send starts to stay below Telegram's global rate limit."""
+    """Bounded global and per-chat pacing for outgoing Telegram messages."""
 
-    def __init__(self, interval_seconds: float = 0.05) -> None:
-        if interval_seconds < 0:
-            raise ValueError("interval_seconds must not be negative")
+    def __init__(
+        self,
+        interval_seconds: float = 0.05,
+        per_chat_interval_seconds: float = 1.05,
+    ) -> None:
+        if interval_seconds < 0 or per_chat_interval_seconds < 0:
+            raise ValueError("Send intervals must not be negative")
         self._interval = interval_seconds
+        self._per_chat_interval = per_chat_interval_seconds
         self._lock = asyncio.Lock()
         self._next_send_at = 0.0
+        self._next_chat_send_at: dict[int, float] = {}
+        self._calls = 0
 
-    async def wait_turn(self) -> None:
+    async def wait_turn(self, chat_id: int | None = None) -> None:
         loop = asyncio.get_running_loop()
-        async with self._lock:
-            delay = self._next_send_at - loop.time()
-            if delay > 0:
-                await asyncio.sleep(delay)
-            self._next_send_at = loop.time() + self._interval
+        while True:
+            async with self._lock:
+                now = loop.time()
+                chat_deadline = (
+                    self._next_chat_send_at.get(chat_id, 0.0)
+                    if chat_id is not None else 0.0
+                )
+                delay = max(self._next_send_at, chat_deadline) - now
+                if delay <= 0:
+                    now = loop.time()
+                    self._next_send_at = now + self._interval
+                    if chat_id is not None:
+                        self._next_chat_send_at[chat_id] = (
+                            now + self._per_chat_interval
+                        )
+                    self._calls += 1
+                    if self._calls % 256 == 0:
+                        self._next_chat_send_at = {
+                            key: deadline
+                            for key, deadline in self._next_chat_send_at.items()
+                            if deadline > now
+                        }
+                    return
+            # Never hold the global lock while waiting for one recipient's delay.
+            await asyncio.sleep(delay)
 
 
 async def _send_message_with_rate_limit_retry(
@@ -43,7 +71,7 @@ async def _send_message_with_rate_limit_retry(
     pacer: _SendPacer,
 ) -> Message:
     """Retry an explicit Telegram 429 once; never retry ambiguous network failures."""
-    await pacer.wait_turn()
+    await pacer.wait_turn(recipient_id)
     try:
         return await bot.send_message(
             recipient_id,
