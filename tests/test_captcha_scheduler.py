@@ -245,8 +245,8 @@ async def test_message_id_persistence_finishes_before_scheduler_cancellation(
 
 
 @pytest.mark.asyncio
-async def test_permanent_telegram_delivery_error_is_not_retried(
-    monkeypatch,
+async def test_permanent_telegram_delivery_error_retries_after_30_minutes(
+    monkeypatch, caplog
 ) -> None:
     service = FakeService()
     method = SendMessage(chat_id=12345, text="CAPTCHA")
@@ -264,10 +264,12 @@ async def test_permanent_telegram_delivery_error_is_not_retried(
     with pytest.raises(asyncio.CancelledError):
         await run_scheduler(bot, service, interval=1)
 
-    assert service.retry_delays == []
-    assert service.uncertain == [
+    assert service.retry_delays == [timedelta(minutes=30)]
+    assert service.deferred == [
         (12345, 42, "2026-12-06T13:00:00+00:00")
     ]
+    assert service.uncertain == []
+    assert "same challenge will be retried after 30 minutes" in caplog.text
 
 
 @pytest.mark.asyncio
