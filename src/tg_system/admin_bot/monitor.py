@@ -1,6 +1,8 @@
 """Best-effort cross-platform system metrics for the Admin Bot."""
 
 import asyncio
+import csv
+import io
 import shutil
 import time
 from typing import Any
@@ -63,7 +65,7 @@ class SystemMonitor:
         }
 
     @staticmethod
-    async def _nvidia_metrics() -> dict[str, str] | None:
+    async def _nvidia_metrics() -> dict[str, Any] | None:
         executable = shutil.which("nvidia-smi")
         if executable is None:
             return None
@@ -104,16 +106,67 @@ class SystemMonitor:
 
         if process.returncode != 0:
             return None
-        line = stdout.decode("utf-8", errors="replace").strip().splitlines()
-        if not line:
+        return SystemMonitor._parse_nvidia_output(
+            stdout.decode("utf-8", errors="replace")
+        )
+
+    @staticmethod
+    def _parse_nvidia_output(output: str) -> dict[str, Any] | None:
+        """Parse every GPU row and expose both per-device and aggregate metrics."""
+        devices: list[dict[str, str]] = []
+        try:
+            rows = csv.reader(io.StringIO(output))
+            for row in rows:
+                if not row:
+                    continue
+                if len(row) != 5:
+                    return None
+                fields = [part.strip() for part in row]
+                devices.append({
+                    "name": fields[0],
+                    "utilization_percent": fields[1],
+                    "vram_total_mib": fields[2],
+                    "vram_used_mib": fields[3],
+                    "temperature_c": fields[4],
+                })
+        except csv.Error:
             return None
-        fields = [part.strip() for part in line[0].split(",")]
-        if len(fields) != 5:
+        if not devices:
             return None
+
+        def numeric(value: str) -> float | None:
+            try:
+                parsed = float(value)
+            except (TypeError, ValueError):
+                return None
+            return parsed if parsed >= 0 else None
+
+        def maximum(field: str) -> str:
+            values = [value for device in devices if (value := numeric(device[field])) is not None]
+            return str(max(values)) if values else "N/A"
+
+        def total(field: str) -> str:
+            values = [value for device in devices if (value := numeric(device[field])) is not None]
+            if len(values) != len(devices):
+                return "N/A"
+            result = sum(values)
+            return str(int(result)) if result.is_integer() else str(result)
+
+        vram_ratios = [
+            used * 100.0 / total_value
+            for device in devices
+            if (used := numeric(device["vram_used_mib"])) is not None
+            and (total_value := numeric(device["vram_total_mib"])) is not None
+            and total_value > 0
+        ]
         return {
-            "name": fields[0],
-            "utilization_percent": fields[1],
-            "vram_total_mib": fields[2],
-            "vram_used_mib": fields[3],
-            "temperature_c": fields[4],
+            "name": ", ".join(device["name"] for device in devices),
+            "utilization_percent": maximum("utilization_percent"),
+            "vram_total_mib": total("vram_total_mib"),
+            "vram_used_mib": total("vram_used_mib"),
+            "temperature_c": maximum("temperature_c"),
+            # The maximum per-device ratio avoids hiding one saturated card
+            # behind the aggregate VRAM capacity of the whole machine.
+            "vram_percent": f"{max(vram_ratios):.1f}" if vram_ratios else "N/A",
+            "devices": devices,
         }
