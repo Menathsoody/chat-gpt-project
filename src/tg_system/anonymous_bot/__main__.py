@@ -4,6 +4,7 @@ import asyncio
 import logging
 
 from aiogram import Bot, Dispatcher
+from aiogram.types import BotCommand
 
 from tg_system.anonymous_bot.handlers import build_router, recover_pending_deliveries
 from tg_system.anonymous_bot.service import AnonymousService
@@ -34,6 +35,10 @@ async def _run() -> None:
         await database.open()
         await activity.recover_stale_sessions()
         bot = Bot(token=settings.anonymous_bot_token)
+        await bot.set_my_commands([
+            BotCommand(command="start", description="Подключиться к Anonymous"),
+            BotCommand(command="help", description="Правила анонимного обмена"),
+        ])
         anonymous_service = AnonymousService(
             database,
             outbox_max_pending=settings.anonymous_outbox_max_pending,
