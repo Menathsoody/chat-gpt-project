@@ -327,7 +327,11 @@ class CaptchaService:
             # The original expiry is only a provisional guard until Telegram
             # confirms delivery. Keep the same challenge retryable even when
             # its backoff reaches or exceeds that provisional 30-minute window.
-            retry_expiry = max(expires_at, retry_at + timedelta(minutes=30))
+            retry_expiry = (
+                retry_at + timedelta(minutes=30)
+                if retry_at >= expires_at
+                else expires_at
+            )
             cursor = await connection.execute(
                 """UPDATE captcha_state
                    SET next_task_at = ?, task_expires_at = ?,
