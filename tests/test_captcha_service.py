@@ -461,6 +461,40 @@ async def test_failed_delivery_retries_same_challenge_after_delay(database):
 
 
 @pytest.mark.asyncio
+async def test_permanent_delivery_rejection_can_retry_after_30_minutes(database):
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: 42, now=clock)
+    await AccessService(database).add_to_whitelist(92930, ("captcha",))
+    assert await service.register(92930)
+    clock.advance(hours=5)
+
+    challenge = await service.activate_due(92930)
+    assert challenge is not None
+    await service.defer_failed_delivery(
+        92930,
+        challenge_number=challenge[0],
+        task_expires_at=challenge[1],
+        retry_delay=timedelta(minutes=30),
+    )
+
+    state = await database.fetch_one(
+        """SELECT delivery_state, next_task_at, task_expires_at
+           FROM captcha_state WHERE telegram_id = ?""",
+        (92930,),
+    )
+    assert state["delivery_state"] == "pending"
+    assert state["next_task_at"] == "2026-12-06T18:00:00+00:00"
+    assert state["task_expires_at"] == "2026-12-06T18:30:00+00:00"
+
+    assert await service.due_user_ids() == []
+    clock.advance(minutes=30)
+    assert await service.due_user_ids() == [92930]
+    assert await service.activate_due(92930) == (
+        challenge[0], "2026-12-06T18:30:00+00:00"
+    )
+
+
+@pytest.mark.asyncio
 async def test_uncertain_delivery_is_not_retried_but_can_be_answered(database):
     clock = Clock()
     service = CaptchaService(database, randint=lambda low, high: 42, now=clock)
