@@ -111,6 +111,7 @@ async def process_status_lines(database: Database) -> list[str]:
         except OSError:
             active = None
 
+        pid = None
         if active is True:
             state = "работает (блокировка активна)"
             pid = (
@@ -123,7 +124,6 @@ async def process_status_lines(database: Database) -> list[str]:
         elif row is None or row["latest_event"] is None:
             state = "ещё не запускался"
         else:
-            pid = None
             latest_event = str(row["latest_event"])
             if latest_event == "stopped":
                 state = "остановлен"
