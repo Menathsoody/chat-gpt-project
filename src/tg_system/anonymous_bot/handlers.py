@@ -252,7 +252,7 @@ def build_router(
             await message.answer("Пустое сообщение отправить нельзя.")
             return
         if status == "too_long":
-            await message.answer("Сообщение слишком длинное. Максимум — 4096 символов.")
+            await message.answer("Сообщение слишком длинное для ограничений Telegram.")
             return
         if status == "unknown_reply":
             await message.answer(
