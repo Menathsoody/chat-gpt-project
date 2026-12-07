@@ -76,7 +76,8 @@ class BotInstanceLock:
         self._file = handle
         try:
             metadata = f"{os.getpid()} {time.time():.6f}".encode("ascii")
-            handle.seek(0)
+            # Byte zero is reserved for the Windows byte-range lock.
+            handle.seek(1)
             handle.write(metadata.ljust(64, b" "))
             handle.flush()
         except OSError:
@@ -87,7 +88,7 @@ class BotInstanceLock:
     def read_owner_metadata(self) -> tuple[int, float] | None:
         """Read the PID and lock-acquisition timestamp left by the lock owner."""
         try:
-            fields = self.path.read_text(encoding="ascii").split()
+            fields = self.path.read_bytes()[1:].decode("ascii").split()
             if len(fields) != 2:
                 return None
             pid = int(fields[0])
