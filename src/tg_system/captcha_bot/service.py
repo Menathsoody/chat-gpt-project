@@ -67,9 +67,9 @@ class CaptchaService:
 
     async def activate_due(self, telegram_id: int) -> tuple[int, str] | None:
         """Atomically activate one due challenge; return number and expiry."""
-        now = self._now()
-        now_text = self._iso(now)
         async with self._database.transaction() as connection:
+            now = self._now()
+            now_text = self._iso(now)
             cursor = await connection.execute(
                 """SELECT s.challenge_number, s.task_expires_at
                    FROM captcha_state AS s
@@ -160,9 +160,9 @@ class CaptchaService:
 
     async def answer(self, telegram_id: int, raw_answer: str) -> dict[str, object]:
         """Apply an answer once, including expiry and score update atomically."""
-        now = self._now()
-        next_at = self._iso(now + self._interval())
         async with self._database.transaction() as connection:
+            now = self._now()
+            now_text = self._iso(now)
             cursor = await connection.execute(
                 """SELECT 1 FROM whitelist_entries AS w
                    WHERE w.telegram_id = ? AND w.bot_name = 'captcha'
@@ -172,7 +172,7 @@ class CaptchaService:
                          AND (b.bot_name IS NULL OR b.bot_name = 'captcha')
                          AND (b.expires_at IS NULL OR b.expires_at > ?)
                      )""",
-                (telegram_id, self._iso(now)),
+                (telegram_id, now_text),
             )
             allowed = await cursor.fetchone() is not None
             await cursor.close()
@@ -193,6 +193,7 @@ class CaptchaService:
             message_id = row["task_message_id"]
             expiry = datetime.fromisoformat(str(row["task_expires_at"]))
             if expiry <= now:
+                next_at = self._iso(now + self._interval())
                 await self._close_task(connection, telegram_id, next_at, now)
                 return {"status": "expired", "message_id": message_id}
 
@@ -229,14 +230,13 @@ class CaptchaService:
         """Close a bounded batch atomically and return eligible notification targets."""
         if not 1 <= limit <= 1000:
             raise ValueError("CAPTCHA expiry batch limit must be between 1 and 1000")
-        now = self._now()
-        now_text = self._iso(now)
         expired: list[dict[str, int | None]] = []
 
-        # Read eligibility and close each task under one write transaction. This
-        # prevents a concurrent block/whitelist change from racing notification
-        # eligibility between the initial SELECT and the state transition.
+        # Read the clock only after acquiring the write lock. This prevents a
+        # long SQLite wait from expiring tasks using stale time.
         async with self._database.transaction() as connection:
+            now = self._now()
+            now_text = self._iso(now)
             cursor = await connection.execute(
                 """SELECT s.telegram_id, s.task_message_id, s.task_expires_at,
                           CASE WHEN EXISTS (
@@ -290,19 +290,22 @@ class CaptchaService:
         """Delay retry of the exact challenge without invalidating possible delivery."""
         if retry_delay <= timedelta(0):
             raise ValueError("retry_delay must be positive")
-        now = self._now()
-        await self._database.execute(
-            """UPDATE captcha_state
-               SET next_task_at = ?, delivery_state = 'pending', updated_at = ?
-               WHERE telegram_id = ? AND task_status = 'active'
-                 AND delivery_state = 'sending'
-                 AND challenge_number = ? AND task_expires_at = ?
-                 AND task_message_id IS NULL""",
-            (
-                self._iso(now + retry_delay), self._iso(now), telegram_id,
-                challenge_number, task_expires_at,
-            ),
-        )
+        async with self._database.transaction() as connection:
+            now = self._now()
+            now_text = self._iso(now)
+            cursor = await connection.execute(
+                """UPDATE captcha_state
+                   SET next_task_at = ?, delivery_state = 'pending', updated_at = ?
+                   WHERE telegram_id = ? AND task_status = 'active'
+                     AND delivery_state = 'sending'
+                     AND challenge_number = ? AND task_expires_at = ?
+                     AND task_message_id IS NULL""",
+                (
+                    self._iso(now + retry_delay), now_text, telegram_id,
+                    challenge_number, task_expires_at,
+                ),
+            )
+            await cursor.close()
 
     async def mark_delivery_uncertain(
         self,
@@ -312,16 +315,18 @@ class CaptchaService:
         task_expires_at: str,
     ) -> None:
         """Prevent automatic resend when Telegram's delivery outcome is ambiguous."""
-        await self._database.execute(
-            """UPDATE captcha_state SET delivery_state = 'uncertain', updated_at = ?
-               WHERE telegram_id = ? AND task_status = 'active'
-                 AND delivery_state = 'sending'
-                 AND challenge_number = ? AND task_expires_at = ?
-                 AND task_message_id IS NULL""",
-            (
-                self._iso(self._now()), telegram_id, challenge_number, task_expires_at,
-            ),
-        )
+        async with self._database.transaction() as connection:
+            now_text = self._iso(self._now())
+            cursor = await connection.execute(
+                """UPDATE captcha_state
+                   SET delivery_state = 'uncertain', updated_at = ?
+                   WHERE telegram_id = ? AND task_status = 'active'
+                     AND delivery_state = 'sending'
+                     AND challenge_number = ? AND task_expires_at = ?
+                     AND task_message_id IS NULL""",
+                (now_text, telegram_id, challenge_number, task_expires_at),
+            )
+            await cursor.close()
 
     async def score(self, telegram_id: int) -> int:
         row = await self._database.fetch_one(
