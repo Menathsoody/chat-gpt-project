@@ -32,6 +32,7 @@ async def _run() -> None:
             restart_limit=settings.supervisor_restart_limit,
             restart_window=settings.supervisor_restart_window_seconds,
             restart_delay=settings.supervisor_restart_delay_seconds,
+            settings=settings,
         )
         # The previous Supervisor may have crashed after its model/helper process
         # detached from a bot. Recover persisted PID + creation-time identities
