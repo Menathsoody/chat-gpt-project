@@ -99,3 +99,23 @@ def test_unexpected_lock_io_error_is_not_reported_as_contention(tmp_path, monkey
     monkeypatch.setattr(fcntl, "flock", fail_flock)
     with pytest.raises(OSError, match="simulated lock I/O failure"):
         lock.try_acquire()
+
+
+def test_lock_records_owner_pid_and_start_time(tmp_path):
+    lock = BotInstanceLock(tmp_path / "shared.sqlite3", "anonymous")
+    assert lock.try_acquire()
+    try:
+        metadata = lock.read_owner_metadata()
+        assert metadata is not None
+        pid, started_at = metadata
+        assert pid == os.getpid()
+        assert started_at > 0
+    finally:
+        lock.release()
+
+
+def test_lock_metadata_rejects_non_finite_timestamp(tmp_path):
+    lock = BotInstanceLock(tmp_path / "shared.sqlite3", "captcha")
+    lock.owner_path.parent.mkdir(parents=True, exist_ok=True)
+    lock.owner_path.write_text("123 inf", encoding="ascii")
+    assert lock.read_owner_metadata() is None
