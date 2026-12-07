@@ -203,6 +203,12 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         """CREATE INDEX idx_anonymous_delivery_outbox_status
             ON anonymous_delivery_outbox (status, created_at)""",
     )),
+    (11, (
+        """ALTER TABLE captcha_state ADD COLUMN task_delivered_at TEXT""",
+        """UPDATE captcha_state
+           SET task_delivered_at = updated_at
+           WHERE task_status = 'active' AND task_message_id IS NOT NULL""",
+    )),
 )
 
  
