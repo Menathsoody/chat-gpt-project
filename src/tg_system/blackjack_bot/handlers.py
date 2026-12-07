@@ -245,7 +245,7 @@ def build_router(
             if len(parts) < 3 or not parts[1].isdigit() or int(parts[1]) != game.revision:
                 await callback.answer("Эта кнопка устарела. Используйте /resume.", show_alert=True)
                 return
-            action_name = action_args[0]
+            action_name = parts[2]
             action_args = parts[3:]
             try:
                 if action_name == "hit":
@@ -271,6 +271,9 @@ def build_router(
                         await callback.answer("Предмет использован.")
                 elif action_name == "card":
                     choose_card(game, int(action_args[0]))
+                    if game.turn_index > 0:
+                        finish_round(game)
+                        result = resolve_round(game)
                     await callback.answer("Выбор сохранён.")
                 elif action_name == "target":
                     card = choose_target(game, int(action_args[0]))

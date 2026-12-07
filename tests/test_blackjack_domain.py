@@ -218,9 +218,13 @@ def test_event_deal_marks_initial_bust_inactive(monkeypatch) -> None:
     game.phase = "round_over"
     game.round_number = 3
     monkeypatch.setattr("tg_system.blackjack_bot.domain.random.choice", lambda _events: "target_17")
-    game.deck = [Card("2", "♠")] * 44 + [
+    deterministic_deck = [Card("2", "♠")] * 48 + [
         Card("10", "♠"), Card("9", "♥"), Card("10", "♦"), Card("9", "♣")
     ]
+    monkeypatch.setattr(
+        "tg_system.blackjack_bot.domain.build_deck",
+        lambda: list(deterministic_deck),
+    )
     next_round(game)
     assert game.event_name == "target_17"
     assert game.human.busted and not game.human.active
@@ -236,3 +240,15 @@ def test_old_game_payload_defaults_callback_revision_to_zero() -> None:
     payload.pop("revision")
     restored = _decode(json.dumps(payload))
     assert restored.revision == 0
+
+
+def test_dice_choice_that_busts_ends_human_turn() -> None:
+    game = start_game(12345, opponent_count=1)
+    game.human.cards = [Card("10", "♠"), Card("10", "♥"), Card("5", "♦")]
+    game.human.inventory.append("dice")
+    game.deck = [Card("10", "♣"), Card("2", "♣")]
+    use_item(game, "dice")
+    choose_card(game, 0)
+    assert game.human.busted
+    assert not game.human.active
+    assert game.turn_index == 1
