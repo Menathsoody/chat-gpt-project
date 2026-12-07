@@ -8,7 +8,7 @@ import stat
 import aiosqlite
 import pytest
 
-from tg_system.core.database import Database
+from tg_system.core.database import Database, _MIGRATIONS
 
 
 @pytest.mark.asyncio
@@ -330,3 +330,60 @@ async def test_open_rejects_gapped_migration_history(tmp_path):
         await reopened.open()
 
     assert not reopened.is_open
+
+
+@pytest.mark.asyncio
+async def test_captcha_delivery_migration_backfills_deadline_from_message_delivery(
+    tmp_path,
+):
+    path = tmp_path / "pre-delivery-timer.sqlite3"
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(
+            """CREATE TABLE schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at TEXT NOT NULL
+            )"""
+        )
+        for version, statements in _MIGRATIONS[:-1]:
+            for statement in statements:
+                connection.execute(statement)
+            connection.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (version, "2026-12-07T00:00:00Z"),
+            )
+        connection.execute(
+            """INSERT INTO users (telegram_id, created_at, updated_at)
+               VALUES (123, '2026-12-07T10:00:00+00:00', '2026-12-07T10:00:00+00:00')"""
+        )
+        connection.execute(
+            """INSERT INTO whitelist_entries (telegram_id, bot_name, created_at)
+               VALUES (123, 'captcha', '2026-12-07T10:00:00+00:00')"""
+        )
+        connection.execute(
+            """INSERT INTO captcha_state
+               (telegram_id, next_task_at, task_status, challenge_number,
+                task_expires_at, task_message_id, updated_at)
+               VALUES (123, '2026-12-07T10:00:00+00:00', 'active', 42,
+                       '2026-12-07T17:30:00+00:00', 456,
+                       '2026-12-07T17:10:00+00:00')"""
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    database = Database(path)
+    await database.open()
+    try:
+        row = await database.fetch_one(
+            """SELECT task_delivered_at, task_expires_at FROM captcha_state
+               WHERE telegram_id = 123"""
+        )
+        assert row["task_delivered_at"] == "2026-12-07T17:10:00+00:00"
+        from datetime import datetime
+
+        delivered = datetime.fromisoformat(row["task_delivered_at"])
+        expires = datetime.fromisoformat(row["task_expires_at"])
+        assert (expires - delivered) == __import__("datetime").timedelta(minutes=30)
+    finally:
+        await database.close()
