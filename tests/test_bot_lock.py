@@ -119,3 +119,10 @@ def test_lock_metadata_is_unavailable_without_a_valid_owner_record(tmp_path):
     lock.owner_path.parent.mkdir(parents=True, exist_ok=True)
     lock.owner_path.write_text("invalid", encoding="ascii")
     assert lock.read_owner_metadata() is None
+
+
+def test_lock_metadata_rejects_non_finite_timestamp(tmp_path):
+    lock = BotInstanceLock(tmp_path / "shared.sqlite3", "captcha")
+    lock.owner_path.parent.mkdir(parents=True, exist_ok=True)
+    lock.owner_path.write_text("123 inf", encoding="ascii")
+    assert lock.read_owner_metadata() is None
