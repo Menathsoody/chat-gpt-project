@@ -165,13 +165,15 @@ def _owner_only(owner_id: int):
     return check
 
 
-def _bot_instance_is_active(database_path: Path, bot_name: str) -> bool:
-    """Check the OS lock rather than trusting a possibly stale event-log entry."""
+def _bot_instance_status(
+    database_path: Path, bot_name: str
+) -> tuple[bool, tuple[int, float] | None]:
+    """Return live lock state and its owner metadata, if readable."""
     lock = BotInstanceLock(database_path, bot_name)
     if not lock.try_acquire():
-        return True
+        return True, lock.read_owner_metadata()
     lock.release()
-    return False
+    return False, None
 
 
 async def process_status_lines(database: Database) -> list[str]:
@@ -192,19 +194,25 @@ async def process_status_lines(database: Database) -> list[str]:
     for name in BOT_NAMES:
         row = await database.fetch_one(query, (name, name, name, name))
         try:
-            active = await asyncio.to_thread(
-                _bot_instance_is_active, database.path, name
+            active, owner = await asyncio.to_thread(
+                _bot_instance_status, database.path, name
             )
         except OSError:
             active = None
+            owner = None
 
         pid = None
         if active is True:
             state = "работает (блокировка активна)"
             pid = (
-                row["last_started_pid"]
-                if row is not None and row["latest_event"] in {"started", "restarted"}
-                else None
+                owner[0]
+                if owner is not None
+                else (
+                    row["last_started_pid"]
+                    if row is not None
+                    and row["latest_event"] in {"started", "restarted"}
+                    else None
+                )
             )
         elif active is None:
             state = "не удалось проверить; состояние неизвестно"
@@ -220,6 +228,10 @@ async def process_status_lines(database: Database) -> list[str]:
                 state = "последнее событие — авария; восстановление проверяет Supervisor"
 
         started_at = row["started_at"] if row is not None else None
+        if active is True and owner is not None:
+            started_at = datetime.fromtimestamp(owner[1], UTC).isoformat(
+                timespec="seconds"
+            )
         crashed_at = row["crashed_at"] if row is not None else None
         lines.append(
             f"• {name}: {state}; PID: {pid if pid is not None else '—'}; "
