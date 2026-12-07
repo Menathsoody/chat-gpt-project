@@ -7,6 +7,7 @@ import pytest
 
 from tg_system.captcha_bot.service import CaptchaService
 from tg_system.core.access import AccessService
+from tg_system.core.database import Database
 
 
 class Clock:
@@ -484,3 +485,98 @@ async def test_uncertain_delivery_is_not_retried_but_can_be_answered(database):
     assert state["task_delivered_at"] is None
     assert (await service.answer(93939, "42"))["status"] == "correct"
     assert await service.score(93939) == 1
+
+
+@pytest.mark.asyncio
+async def test_answer_checks_expiry_after_waiting_for_sqlite_lock(database, monkeypatch):
+    second = Database(database.path, busy_timeout_ms=5000)
+    await second.open()
+    clock = Clock()
+    first_transaction = None
+    transaction_open = False
+    try:
+        access = AccessService(second)
+        await access.add_to_whitelist(95959, ("captcha",))
+        service = CaptchaService(second, randint=lambda low, high: 42, now=clock)
+        assert await service.register(95959)
+        clock.advance(hours=5)
+        challenge = await service.activate_due(95959)
+        assert challenge is not None
+        assert await service.set_task_message_id(
+            95959, 100, challenge_number=challenge[0], task_expires_at=challenge[1]
+        )
+
+        first_transaction = database.transaction()
+        await first_transaction.__aenter__()
+        transaction_open = True
+        begin_started = asyncio.Event()
+        original_execute = second._connection.execute
+
+        async def tracked_execute(query, parameters=()):
+            if query == "BEGIN IMMEDIATE":
+                begin_started.set()
+            return await original_execute(query, parameters)
+
+        monkeypatch.setattr(second._connection, "execute", tracked_execute)
+        task = asyncio.create_task(service.answer(95959, "42"))
+        await asyncio.wait_for(begin_started.wait(), timeout=1)
+        clock.advance(minutes=31)
+        await first_transaction.__aexit__(None, None, None)
+        transaction_open = False
+
+        result = await asyncio.wait_for(task, timeout=2)
+        assert result["status"] == "expired"
+        assert await service.score(95959) == 0
+    finally:
+        if transaction_open and first_transaction is not None:
+            await first_transaction.__aexit__(None, None, None)
+        await second.close()
+
+
+@pytest.mark.asyncio
+async def test_expire_due_checks_clock_after_waiting_for_sqlite_lock(database, monkeypatch):
+    second = Database(database.path, busy_timeout_ms=5000)
+    await second.open()
+    clock = Clock()
+    first_transaction = None
+    transaction_open = False
+    try:
+        access = AccessService(second)
+        await access.add_to_whitelist(96969, ("captcha",))
+        service = CaptchaService(second, randint=lambda low, high: 42, now=clock)
+        assert await service.register(96969)
+        clock.advance(hours=5)
+        challenge = await service.activate_due(96969)
+        assert challenge is not None
+        assert await service.set_task_message_id(
+            96969, 101, challenge_number=challenge[0], task_expires_at=challenge[1]
+        )
+
+        first_transaction = database.transaction()
+        await first_transaction.__aenter__()
+        transaction_open = True
+        begin_started = asyncio.Event()
+        original_execute = second._connection.execute
+
+        async def tracked_execute(query, parameters=()):
+            if query == "BEGIN IMMEDIATE":
+                begin_started.set()
+            return await original_execute(query, parameters)
+
+        monkeypatch.setattr(second._connection, "execute", tracked_execute)
+        task = asyncio.create_task(service.expire_due())
+        await asyncio.wait_for(begin_started.wait(), timeout=1)
+        clock.advance(minutes=31)
+        await first_transaction.__aexit__(None, None, None)
+        transaction_open = False
+
+        expired = await asyncio.wait_for(task, timeout=2)
+        assert expired == [{"telegram_id": 96969, "message_id": 101}]
+        state = await second.fetch_one(
+            "SELECT task_status FROM captcha_state WHERE telegram_id = ?", (96969,)
+        )
+        assert state["task_status"] == "waiting"
+    finally:
+        if transaction_open and first_transaction is not None:
+            await first_transaction.__aexit__(None, None, None)
+        await second.close()
