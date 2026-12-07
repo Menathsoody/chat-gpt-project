@@ -301,7 +301,7 @@ async def test_expire_due_does_not_close_replacement_challenge(database, monkeyp
             future_expiry = (clock() + timedelta(minutes=30)).isoformat()
             await connection.execute(
                 """UPDATE captcha_state SET challenge_number = 42,
-                   task_expires_at = ?, task_message_id = NULL
+                   task_expires_at = ?, task_message_id = NULL, task_delivered_at = ?
                    WHERE telegram_id = ? AND task_status = 'active'""",
                 (future_expiry, clock().isoformat(), 77777),
             )
