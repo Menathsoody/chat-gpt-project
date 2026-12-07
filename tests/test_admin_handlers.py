@@ -3,7 +3,7 @@
 import pytest
 
 from tg_system.admin_bot.handlers import (
-    _load_anonymous_logs,
+    _load_activity_page,\n    _load_anonymous_logs,
     _load_scores_page,
     _parse_anonymous_log_limit,
     _parse_page_number,
@@ -211,3 +211,52 @@ async def test_anonymous_admin_logs_include_durable_delivery_state_totals(databa
     assert rows[0]["pending_count"] == 1
     assert rows[0]["uncertain_count"] == 1
     assert rows[0]["failed_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_admin_activity_history_shows_user_bot_time_and_duration(database):
+    from tg_system.core.access import AccessService
+
+    access = AccessService(database)
+    await access.ensure_user(71001)
+    await access.ensure_user(71002)
+    await database.execute(
+        """INSERT INTO bot_activity
+           (telegram_id, bot_name, started_at, ended_at, last_seen_at)
+           VALUES (?, 'companion', ?, NULL, ?)""",
+        (
+            71001,
+            "2026-12-07T10:00:00+00:00",
+            "2026-12-07T10:10:00+00:00",
+        ),
+    )
+    await database.execute(
+        """INSERT INTO bot_activity
+           (telegram_id, bot_name, started_at, ended_at, last_seen_at)
+           VALUES (?, 'anonymous', ?, ?, ?)""",
+        (
+            71002,
+            "2026-12-07T09:00:00+00:00",
+            "2026-12-07T09:05:00+00:00",
+            "2026-12-07T09:05:00+00:00",
+        ),
+    )
+
+    all_rows = await _load_activity_page(database, None, 10)
+    companion_rows = await _load_activity_page(database, "companion", 10)
+
+    assert all_rows[0]["telegram_id"] == 71001
+    assert all_rows[0]["bot_name"] == "companion"
+    assert all_rows[0]["ended_at"] is None
+    assert abs(all_rows[0]["duration_seconds"] - 600) <= 1
+    assert all_rows[1]["telegram_id"] == 71002
+    assert all_rows[1]["ended_at"] == "2026-12-07T09:05:00+00:00"
+    assert companion_rows == [all_rows[0]]
+
+
+@pytest.mark.asyncio
+async def test_admin_activity_history_validates_bot_and_limit(database):
+    with pytest.raises(ValueError, match="Unknown activity bot"):
+        await _load_activity_page(database, "blackjack", 10)
+    with pytest.raises(ValueError, match="Activity limit"):
+        await _load_activity_page(database, None, 0)
