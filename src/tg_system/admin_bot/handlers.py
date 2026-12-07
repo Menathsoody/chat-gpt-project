@@ -124,6 +124,7 @@ async def process_status_lines(database: Database) -> list[str]:
             )
         except OSError:
             active = None
+            owner = None
 
         if active is True:
             state = "работает (блокировка активна)"
