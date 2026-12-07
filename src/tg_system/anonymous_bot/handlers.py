@@ -86,7 +86,7 @@ async def _send_message_with_rate_limit_retry(
             exc.retry_after,
         )
         await asyncio.sleep(exc.retry_after)
-        await pacer.wait_turn()
+        await pacer.wait_turn(recipient_id)
         return await bot.send_message(
             recipient_id,
             text,
