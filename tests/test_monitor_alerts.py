@@ -54,12 +54,19 @@ def test_alert_ignores_missing_or_invalid_metrics():
     }, now=1) == []
 
 
-def test_alerts_include_ram_temperature_and_gpu_vram():
+def test_alerts_include_ram_temperature_gpu_utilization_and_gpu_vram():
     alerts = CriticalMetricAlerts(_settings(monitor_alert_consecutive_samples=1))
     snapshot = _snapshot(
         ram_percent=99,
         cpu_temperature={"available_max_c": 90},
-        gpu={"temperature_c": "90", "vram_used_mib": "7900", "vram_total_mib": "8192"},
+        gpu={
+            "utilization_percent": "99",
+            "temperature_c": "90",
+            "vram_used_mib": "7900",
+            "vram_total_mib": "8192",
+        },
     )
     keys = {key for key, _ in alerts.evaluate(snapshot, now=1)}
-    assert {"ram", "temperature", "gpu_temperature", "gpu_vram"} <= keys
+    assert {
+        "ram", "temperature", "gpu_utilization", "gpu_temperature", "gpu_vram"
+    } <= keys
