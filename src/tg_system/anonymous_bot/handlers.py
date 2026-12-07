@@ -11,7 +11,7 @@ from aiogram.types import Message
 from tg_system.anonymous_bot.service import AnonymousService
 from tg_system.core.activity import ActivityTracker
 from tg_system.core.database import Database
-from tg_system.core.spam_guard import SpamGuard
+from tg_system.core.spam_guard import SpamGuard, is_allowed_status
 
 logger = logging.getLogger(__name__)
 
@@ -267,7 +267,7 @@ def build_router(
                 "заблокирован на 30 минут."
             )
             return False
-        return status != "blocked"
+        return is_allowed_status(status)
 
     @router.message(CommandStart())
     async def start(message: Message) -> None:
