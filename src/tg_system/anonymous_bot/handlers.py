@@ -127,22 +127,91 @@ async def _deliver_to_recipient(
     reply_to_message_id: int | None,
     pacer: _SendPacer,
 ) -> tuple[bool, bool]:
-    """Send one copy and persist its reply mapping before reporting completion."""
+    """Send one copy only after durably claiming its outbox job."""
+    if not await service.mark_delivery_sending(message_id, recipient_id):
+        return False, False
+
     try:
         sent = await _send_message_with_rate_limit_retry(
             bot, recipient_id, text, reply_to_message_id, pacer
         )
-    except Exception:
+    except Exception as exc:
+        try:
+            await service.mark_delivery_uncertain(
+                message_id, recipient_id, f"{type(exc).__name__}: {exc}"
+            )
+        except Exception:
+            logger.exception(
+                "Could not persist uncertain Anonymous delivery state: "
+                "internal_message_id=%s recipient_id=%s",
+                message_id,
+                recipient_id,
+            )
         logger.exception(
-            "Anonymous Telegram delivery failed: internal_message_id=%s recipient_id=%s",
+            "Anonymous Telegram delivery outcome is uncertain: "
+            "internal_message_id=%s recipient_id=%s",
             message_id,
             recipient_id,
         )
         return False, False
+
     saved = await _record_delivery_with_retry(
         service, message_id, recipient_id, sent.message_id
     )
+    if not saved:
+        try:
+            await service.mark_delivery_uncertain(
+                message_id,
+                recipient_id,
+                "Telegram accepted the message but its delivery mapping could not be saved",
+                telegram_message_id=sent.message_id,
+            )
+        except Exception:
+            logger.exception(
+                "Could not persist known Telegram message ID for uncertain delivery: "
+                "internal_message_id=%s recipient_id=%s",
+                message_id,
+                recipient_id,
+            )
     return True, not saved
+
+
+async def recover_pending_deliveries(
+    bot: Bot, service: AnonymousService, pacer: _SendPacer | None = None
+) -> dict[str, int]:
+    """Recover known mappings and resume only jobs never started on Telegram."""
+    send_pacer = pacer or _SendPacer()
+    interrupted = await service.recover_interrupted_deliveries()
+    mapped = await service.recover_known_deliveries()
+    pending = await service.pending_deliveries()
+    delivered = 0
+    uncertain = 0
+    for job in pending:
+        was_delivered, mapping_not_saved = (
+            await _deliver_to_recipient_cancellation_safe(
+                bot,
+                service,
+                int(job["message_id"]),
+                int(job["recipient_telegram_id"]),
+                str(job["text"]),
+                (
+                    int(job["reply_to_message_id"])
+                    if job["reply_to_message_id"] is not None else None
+                ),
+                send_pacer,
+            )
+        )
+        if was_delivered and not mapping_not_saved:
+            delivered += 1
+        elif was_delivered or not was_delivered:
+            uncertain += 1
+    return {
+        "interrupted_marked_uncertain": interrupted,
+        "known_mappings_recovered": mapped,
+        "pending_jobs_found": len(pending),
+        "pending_deliveries_completed": delivered,
+        "pending_deliveries_unresolved": uncertain,
+    }
 
 
 async def _deliver_to_recipient_cancellation_safe(
