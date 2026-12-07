@@ -16,14 +16,20 @@ class FakeService:
         self.deferred: list[tuple[int, int, str]] = []
         self.retry_delays = []
         self.saved: list[tuple[int, int, str]] = []
+        self.uncertain: list[tuple[int, int, str]] = []
+        self.due = True
+
+    async def recover_uncertain_deliveries(self):
+        return 0
 
     async def expire_due(self):
         return []
 
     async def due_user_ids(self):
-        return [12345]
+        return [12345] if self.due else []
 
     async def activate_due(self, telegram_id: int):
+        self.due = False
         return (42, "2026-12-06T13:00:00+00:00")
 
     async def set_task_message_id(
@@ -46,6 +52,17 @@ class FakeService:
     ) -> None:
         self.deferred.append((telegram_id, challenge_number, task_expires_at))
         self.retry_delays.append(retry_delay)
+        self.due = True
+
+    async def mark_delivery_uncertain(
+        self,
+        telegram_id: int,
+        *,
+        challenge_number: int,
+        task_expires_at: str,
+    ) -> None:
+        self.uncertain.append((telegram_id, challenge_number, task_expires_at))
+        self.due = False
 
 
 class FakeBot:
@@ -83,7 +100,7 @@ async def test_database_failure_after_send_does_not_invalidate_delivered_challen
 
 
 @pytest.mark.asyncio
-async def test_telegram_send_failure_defers_challenge_for_retry(monkeypatch) -> None:
+async def test_ambiguous_telegram_send_failure_is_not_retried(monkeypatch) -> None:
     service = FakeService()
     bot = FakeBot(send_error=True)
 
@@ -96,7 +113,8 @@ async def test_telegram_send_failure_defers_challenge_for_retry(monkeypatch) -> 
         await run_scheduler(bot, service, interval=1)
 
     assert bot.sent == []
-    assert service.deferred == [
+    assert service.deferred == []
+    assert service.uncertain == [
         (12345, 42, "2026-12-06T13:00:00+00:00")
     ]
 
@@ -138,9 +156,6 @@ async def test_response_window_is_not_expired_before_delivery_id_is_persisted(
     async def no_expiry_before_persistence():
         return []
 
-    async def due_user_ids():
-        return [12345]
-
     async def stop_after_second_iteration(_delay: float) -> None:
         nonlocal sleep_calls
         sleep_calls += 1
@@ -148,7 +163,6 @@ async def test_response_window_is_not_expired_before_delivery_id_is_persisted(
             raise asyncio.CancelledError
 
     service.expire_due = no_expiry_before_persistence
-    service.due_user_ids = due_user_ids
     monkeypatch.setattr(asyncio, "sleep", stop_after_second_iteration)
 
     with pytest.raises(asyncio.CancelledError):
@@ -231,7 +245,7 @@ async def test_message_id_persistence_finishes_before_scheduler_cancellation(
 
 
 @pytest.mark.asyncio
-async def test_permanent_telegram_delivery_error_uses_long_retry_delay(
+async def test_permanent_telegram_delivery_error_is_not_retried(
     monkeypatch,
 ) -> None:
     service = FakeService()
@@ -250,7 +264,10 @@ async def test_permanent_telegram_delivery_error_uses_long_retry_delay(
     with pytest.raises(asyncio.CancelledError):
         await run_scheduler(bot, service, interval=1)
 
-    assert service.retry_delays == [timedelta(minutes=30)]
+    assert service.retry_delays == []
+    assert service.uncertain == [
+        (12345, 42, "2026-12-06T13:00:00+00:00")
+    ]
 
 
 @pytest.mark.asyncio
@@ -274,3 +291,29 @@ async def test_telegram_retry_after_is_respected_for_captcha_delivery(
         await run_scheduler(bot, service, interval=1)
 
     assert service.retry_delays == [timedelta(seconds=17)]
+
+
+@pytest.mark.asyncio
+async def test_very_long_telegram_retry_after_marks_delivery_uncertain(
+    monkeypatch,
+) -> None:
+    service = FakeService()
+    method = SendMessage(chat_id=12345, text="CAPTCHA")
+    bot = FakeBot(
+        send_exception=TelegramRetryAfter(
+            method=method, message="Too Many Requests", retry_after=3600
+        )
+    )
+
+    async def stop_after_iteration(_delay: float) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "sleep", stop_after_iteration)
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_scheduler(bot, service, interval=1)
+
+    assert service.retry_delays == []
+    assert service.uncertain == [
+        (12345, 42, "2026-12-06T13:00:00+00:00")
+    ]
