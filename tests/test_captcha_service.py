@@ -125,7 +125,7 @@ async def test_concurrent_correct_answers_award_exactly_one_point(database) -> N
 
 
 @pytest.mark.asyncio
-async def test_active_challenge_without_delivery_is_retried_after_restart(database) -> None:
+async def test_uncertain_active_challenge_is_not_resent_after_restart(database) -> None:
     clock = Clock()
     access = AccessService(database)
     await access.add_to_whitelist(77777, ("captcha",))
@@ -135,15 +135,14 @@ async def test_active_challenge_without_delivery_is_retried_after_restart(databa
 
     original = await first_service.activate_due(77777)
     assert original is not None
-    # Simulate a process crash after activation but before Telegram delivery/ID save.
+    # The durable "sending" state makes the outcome uncertain after a crash.
+    # Do not resend: Telegram may have accepted the message before the process died.
     restarted_service = CaptchaService(
         database, randint=lambda low, high: 99, now=clock
     )
 
-    assert await restarted_service.due_user_ids() == [77777]
-    recovered = await restarted_service.activate_due(77777)
-
-    assert recovered == original
+    assert await restarted_service.due_user_ids() == []
+    assert await restarted_service.activate_due(77777) is None
     assert await restarted_service.score(77777) == 0
 
 
@@ -428,3 +427,47 @@ async def test_failed_delivery_retries_same_challenge_after_delay(database):
     assert await service.due_user_ids() == [92929]
     assert await service.activate_due(92929) == challenge
     assert random_calls == 2  # initial schedule and first activation only
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_delivery_is_marked_uncertain_and_not_retried(database):
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: 42, now=clock)
+    await AccessService(database).add_to_whitelist(93939, ("captcha",))
+    assert await service.register(93939)
+    clock.advance(hours=5)
+
+    challenge = await service.activate_due(93939)
+    assert challenge is not None
+    await service.mark_delivery_uncertain(
+        93939, challenge_number=challenge[0], task_expires_at=challenge[1]
+    )
+
+    state = await database.fetch_one(
+        "SELECT delivery_state FROM captcha_state WHERE telegram_id = ?", (93939,)
+    )
+    assert state["delivery_state"] == "uncertain"
+    assert await service.due_user_ids() == []
+    assert await service.activate_due(93939) is None
+
+
+@pytest.mark.asyncio
+async def test_successful_delivery_is_persisted_as_delivered(database):
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: 42, now=clock)
+    await AccessService(database).add_to_whitelist(94949, ("captcha",))
+    assert await service.register(94949)
+    clock.advance(hours=5)
+
+    challenge = await service.activate_due(94949)
+    assert challenge is not None
+    assert await service.set_task_message_id(
+        94949, 1001, challenge_number=challenge[0], task_expires_at=challenge[1]
+    )
+
+    state = await database.fetch_one(
+        "SELECT delivery_state, task_message_id FROM captcha_state WHERE telegram_id = ?",
+        (94949,),
+    )
+    assert state["delivery_state"] == "delivered"
+    assert state["task_message_id"] == 1001
