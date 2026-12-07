@@ -128,26 +128,18 @@ async def test_message_id_persistence_retries_without_resending_message(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_expiry_notice_sent_when_message_id_save_failed_but_send_succeeded(
+async def test_response_window_is_not_expired_before_delivery_id_is_persisted(
     monkeypatch,
 ) -> None:
     service = FakeService(save_failures=1)
     bot = FakeBot()
-    expire_calls = 0
-    due_calls = 0
     sleep_calls = 0
 
-    async def expire_due():
-        nonlocal expire_calls
-        expire_calls += 1
-        if expire_calls == 2:
-            return [{"telegram_id": 12345, "message_id": None}]
+    async def no_expiry_before_persistence():
         return []
 
     async def due_user_ids():
-        nonlocal due_calls
-        due_calls += 1
-        return [12345] if due_calls == 1 else []
+        return [12345]
 
     async def stop_after_second_iteration(_delay: float) -> None:
         nonlocal sleep_calls
@@ -155,16 +147,18 @@ async def test_expiry_notice_sent_when_message_id_save_failed_but_send_succeeded
         if sleep_calls == 2:
             raise asyncio.CancelledError
 
-    service.expire_due = expire_due
+    service.expire_due = no_expiry_before_persistence
     service.due_user_ids = due_user_ids
     monkeypatch.setattr(asyncio, "sleep", stop_after_second_iteration)
 
     with pytest.raises(asyncio.CancelledError):
         await run_scheduler(bot, service, interval=1)
 
-    assert len(bot.sent) == 2
+    assert len(bot.sent) == 1
     assert "CAPTCHA-задание" in bot.sent[0][1]
-    assert "Время задания истекло" in bot.sent[1][1]
+    assert service.saved == [
+        (12345, 987, "2026-12-06T13:00:00+00:00")
+    ]
 
 
 @pytest.mark.asyncio
@@ -237,7 +231,7 @@ async def test_message_id_persistence_finishes_before_scheduler_cancellation(
 
 
 @pytest.mark.asyncio
-async def test_permanent_telegram_delivery_error_waits_until_challenge_expiry(
+async def test_permanent_telegram_delivery_error_uses_long_retry_delay(
     monkeypatch,
 ) -> None:
     service = FakeService()
