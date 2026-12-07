@@ -185,6 +185,24 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         """CREATE INDEX idx_supervisor_child_processes_pid
             ON supervisor_child_processes (pid)""",
     )),
+    (10, (
+        """CREATE TABLE anonymous_delivery_outbox (
+            message_id INTEGER NOT NULL REFERENCES anonymous_messages(id) ON DELETE CASCADE,
+            recipient_telegram_id INTEGER NOT NULL REFERENCES users(telegram_id),
+            reply_to_telegram_message_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'pending' CHECK (
+                status IN ('pending', 'sending', 'sent', 'uncertain', 'failed')
+            ),
+            attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+            telegram_message_id INTEGER,
+            last_error TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (message_id, recipient_telegram_id)
+        )""",
+        """CREATE INDEX idx_anonymous_delivery_outbox_status
+            ON anonymous_delivery_outbox (status, created_at)""",
+    )),
 )
 
  
