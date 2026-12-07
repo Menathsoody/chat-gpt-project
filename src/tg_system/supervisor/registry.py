@@ -17,9 +17,8 @@ class ProcessDefinition:
 
 
 def default_registry() -> dict[str, ProcessDefinition]:
-    """Return the four supported independently managed bot applications."""
+    """Return the three supported independently managed bot applications."""
     definitions = (
-        ProcessDefinition("blackjack", "tg_system.blackjack"),
         ProcessDefinition("companion", "tg_system.ai_companion"),
         ProcessDefinition("anonymous", "tg_system.anonymous_bot"),
         ProcessDefinition("captcha", "tg_system.captcha_bot"),
