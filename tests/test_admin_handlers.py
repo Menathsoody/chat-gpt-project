@@ -56,6 +56,7 @@ async def test_process_status_uses_live_lock_and_bounded_latest_event_history(da
     assert lines[2:] == [
         "• anonymous: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
         "• captcha: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
+        "• blackjack: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
     ]
 
 
@@ -260,7 +261,6 @@ async def test_admin_activity_history_shows_user_bot_time_and_duration(database)
 
 @pytest.mark.asyncio
 async def test_admin_activity_history_validates_bot_and_limit(database):
-    with pytest.raises(ValueError, match="Unknown activity bot"):
-        await _load_activity_page(database, "blackjack", 10)
+    assert await _load_activity_page(database, "blackjack", 10) == []
     with pytest.raises(ValueError, match="Activity limit"):
         await _load_activity_page(database, None, 0)
