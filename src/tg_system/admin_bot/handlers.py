@@ -106,6 +106,55 @@ async def _load_anonymous_logs(database: Database, limit: int) -> list[dict[str,
     ]
 
 
+async def _load_activity_page(
+    database: Database, bot_name: str | None, limit: int
+) -> list[dict[str, int | str | None]]:
+    """Load bounded per-user activity sessions for the owner-only monitor."""
+    if bot_name is not None and bot_name not in BOT_NAMES:
+        raise ValueError("Unknown activity bot")
+    if not 1 <= limit <= 100:
+        raise ValueError("Activity limit must be between 1 and 100")
+    if bot_name is None:
+        rows = await database.fetch_all(
+            """SELECT telegram_id, bot_name, started_at, ended_at,
+                      CAST(MAX(0, (julianday(COALESCE(ended_at, last_seen_at, started_at))
+                                   - julianday(started_at)) * 86400) AS INTEGER)
+                          AS duration_seconds
+               FROM bot_activity ORDER BY started_at DESC, id DESC LIMIT ?""",
+            (limit,),
+        )
+    else:
+        rows = await database.fetch_all(
+            """SELECT telegram_id, bot_name, started_at, ended_at,
+                      CAST(MAX(0, (julianday(COALESCE(ended_at, last_seen_at, started_at))
+                                   - julianday(started_at)) * 86400) AS INTEGER)
+                          AS duration_seconds
+               FROM bot_activity WHERE bot_name = ?
+               ORDER BY started_at DESC, id DESC LIMIT ?""",
+            (bot_name, limit),
+        )
+    return [
+        {
+            "telegram_id": int(row["telegram_id"]),
+            "bot_name": str(row["bot_name"]),
+            "started_at": str(row["started_at"]),
+            "ended_at": str(row["ended_at"]) if row["ended_at"] is not None else None,
+            "duration_seconds": int(row["duration_seconds"] or 0),
+        }
+        for row in rows
+    ]
+
+
+def _format_duration(seconds: int) -> str:
+    hours, remainder = divmod(max(0, seconds), 3600)
+    minutes, seconds = divmod(remainder, 60)
+    if hours:
+        return f"{hours} ч {minutes} мин"
+    if minutes:
+        return f"{minutes} мин {seconds} сек"
+    return f"{seconds} сек"
+
+
 def _owner_only(owner_id: int):
     async def check(message: Message) -> bool:
         return (
@@ -215,7 +264,8 @@ def build_router(
             "/blocks <telegram_id> [страница] — список блокировок\n"
             "/scores — таблица баллов CAPTCHA\n"
             "/anonymous_logs [количество] — журнал анонимных сообщений\n"
-            "/stats [bot] — статистика активности\n"
+            "/stats [bot] — общая статистика активности\n"
+            "/activity [bot] [количество] — кто, когда и сколько пользовался ботами\n"
             "/backup — создать резервную копию\n"
             "/pc — доступные показатели компьютера\n"
         )
@@ -417,6 +467,35 @@ def build_router(
             for index, row in enumerate(rows, start=1)
         )
         await message.answer("\n".join(lines))
+
+    @router.message(Command("activity"), owner_filter)
+    async def activity_log(message: Message, command: CommandObject) -> None:
+        parts = (command.args or "").split()
+        if len(parts) > 2:
+            await message.answer("Формат: /activity [companion|anonymous|captcha] [количество]")
+            return
+        target = parts[0].lower() if parts else None
+        limit = _parse_anonymous_log_limit(parts[1]) if len(parts) == 2 else 20
+        if target is not None and target not in BOT_NAMES:
+            await message.answer("Формат: /activity [companion|anonymous|captcha] [количество]")
+            return
+        if limit is None:
+            await message.answer("Количество должно быть от 1 до 100.")
+            return
+        rows = await _load_activity_page(database, target, limit)
+        if not rows:
+            await message.answer("Записей активности пока нет.")
+            return
+        lines = ["История активности (время хранится в UTC):"]
+        for row in rows:
+            state = "сессия открыта" if row["ended_at"] is None else "завершена"
+            lines.append(
+                f"ID: {row['telegram_id']} | бот: {row['bot_name']} | "
+                f"начало: {row['started_at']} | {state} | "
+                f"длительность: {_format_duration(int(row['duration_seconds']))}"
+            )
+        for chunk in split_telegram_text("\\n".join(lines), limit=3500):
+            await message.answer(chunk)
 
     @router.message(Command("anonymous_logs"), owner_filter)
     async def anonymous_logs(message: Message, command: CommandObject) -> None:
