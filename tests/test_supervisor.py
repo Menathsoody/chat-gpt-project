@@ -443,6 +443,50 @@ async def test_capture_descendants_records_pid_and_creation_time(database, monke
     )
     assert row is not None
     assert row["create_time"] == 123.5
+    assert manager._items["companion"].persisted_descendants == {555: 123.5}
+
+
+@pytest.mark.asyncio
+async def test_capture_descendants_retries_persistence_after_database_failure(
+    database, monkeypatch
+):
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+    child = type("Child", (), {"pid": 557, "create_time": lambda self: 123.75})()
+    parent = type("Parent", (), {"children": lambda self, recursive: [child]})()
+
+    class RunningProcess:
+        pid = 445
+        returncode = None
+
+    manager._items["companion"].process = RunningProcess()
+    monkeypatch.setattr(
+        "tg_system.supervisor.manager.psutil.Process", lambda _pid: parent
+    )
+    original_execute = database.execute
+    calls = 0
+
+    async def flaky_execute(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("temporary database failure")
+        return await original_execute(*args, **kwargs)
+
+    monkeypatch.setattr(database, "execute", flaky_execute)
+
+    await manager._capture_descendants(manager._items["companion"])
+    assert manager._items["companion"].descendants == {557: 123.75}
+    assert manager._items["companion"].persisted_descendants == {}
+
+    await manager._capture_descendants(manager._items["companion"])
+
+    row = await database.fetch_one(
+        """SELECT create_time FROM supervisor_child_processes
+           WHERE process_name = 'companion' AND pid = 557"""
+    )
+    assert row is not None
+    assert row["create_time"] == 123.75
+    assert manager._items["companion"].persisted_descendants == {557: 123.75}
 
 
 @pytest.mark.asyncio
