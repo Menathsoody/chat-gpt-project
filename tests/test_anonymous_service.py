@@ -120,3 +120,13 @@ async def test_concurrent_messages_cannot_bypass_rate_limit(database) -> None:
         "accepted",
         "rate_limited",
     ]
+
+@pytest.mark.asyncio
+async def test_message_limit_uses_telegram_utf16_units(database) -> None:
+    service = await add_participants(database, 101)
+    accepted = await service.prepare_message(101, "😀" * 2048)
+    assert accepted["status"] == "accepted"
+
+    service = await add_participants(database, 202)
+    rejected = await service.prepare_message(202, "😀" * 2049)
+    assert rejected["status"] == "too_long"
