@@ -109,7 +109,7 @@ async def test_close_stops_all_children_when_event_logging_fails(database, monke
 
     monkeypatch.setattr(database, "execute", fail_execute)
     manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
-    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: None)
+    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: asyncio.sleep(0))
 
     class FakeProcess:
         def __init__(self, pid):
@@ -161,7 +161,7 @@ async def test_start_survives_process_event_logging_failure(database, monkeypatc
     monkeypatch.setattr(database, "execute", fail_execute)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
     manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
-    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: None)
+    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: asyncio.sleep(0))
 
     started = await manager.start("captcha")
     assert started.state == "running"
@@ -266,7 +266,7 @@ async def test_stop_requested_during_restart_runs_after_restart(database, monkey
     manager = ProcessManager(
         database, default_registry(), project_root=Path.cwd(), stop_timeout=1
     )
-    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: None)
+    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: asyncio.sleep(0))
     wait_entered = asyncio.Event()
     release_wait = asyncio.Event()
 
@@ -331,7 +331,7 @@ async def test_cancelled_stop_kills_child_and_clears_manager_state(database, mon
     manager = ProcessManager(
         database, default_registry(), project_root=Path.cwd(), stop_timeout=10
     )
-    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: None)
+    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: asyncio.sleep(0))
     entered_wait = asyncio.Event()
     never_finish = asyncio.Event()
 
@@ -434,9 +434,70 @@ async def test_capture_descendants_records_pid_and_creation_time(database, monke
         "tg_system.supervisor.manager.psutil.Process", lambda _pid: parent
     )
 
-    manager._capture_descendants(manager._items["companion"])
+    await manager._capture_descendants(manager._items["companion"])
 
     assert manager._items["companion"].descendants == {555: 123.5}
+    row = await database.fetch_one(
+        """SELECT pid, create_time FROM supervisor_child_processes
+           WHERE process_name = 'companion' AND pid = 555"""
+    )
+    assert row is not None
+    assert row["create_time"] == 123.5
+
+
+@pytest.mark.asyncio
+async def test_recover_orphans_terminates_persisted_processes_before_startup(
+    database, monkeypatch
+):
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+    await database.execute(
+        """INSERT INTO supervisor_child_processes
+           (process_name, pid, create_time, updated_at)
+           VALUES (?, ?, ?, ?)""",
+        ("companion", 555, 123.5, "2026-12-07T12:00:00+00:00"),
+    )
+    observed = {}
+
+    def terminate(descendants):
+        observed.update(descendants)
+        return True
+
+    monkeypatch.setattr(
+        "tg_system.supervisor.manager._terminate_tracked_descendants", terminate
+    )
+
+    await manager.recover_orphans()
+
+    assert observed == {555: 123.5}
+    rows = await database.fetch_all("SELECT * FROM supervisor_child_processes")
+    assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_recover_orphans_fails_closed_when_process_cleanup_is_unverified(
+    database, monkeypatch
+):
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+    await database.execute(
+        """INSERT INTO supervisor_child_processes
+           (process_name, pid, create_time, updated_at)
+           VALUES (?, ?, ?, ?)""",
+        ("companion", 556, 124.5, "2026-12-07T12:00:00+00:00"),
+    )
+    monkeypatch.setattr(
+        "tg_system.supervisor.manager._terminate_tracked_descendants",
+        lambda _descendants: False,
+    )
+
+    with pytest.raises(RuntimeError, match="Could not safely recover"):
+        await manager.recover_orphans()
+
+    row = await database.fetch_one(
+        """SELECT pid FROM supervisor_child_processes
+           WHERE process_name = 'companion'"""
+    )
+    assert row is not None
+    assert row["pid"] == 556
 
 
 @pytest.mark.asyncio
