@@ -19,7 +19,8 @@ class FlakyAnonymousService:
     def __init__(self, failures: int) -> None:
         self.failures = failures
         self.calls: list[tuple[int, int, int]] = []
-        self.uncertain: list[tuple[int, int, str, int | None]] = []\n        self.failed: list[tuple[int, int, str]] = []
+        self.uncertain: list[tuple[int, int, str, int | None]] = []
+        self.failed: list[tuple[int, int, str]] = []
 
     async def mark_delivery_sending(self, message_id: int, recipient_id: int) -> bool:
         return True
