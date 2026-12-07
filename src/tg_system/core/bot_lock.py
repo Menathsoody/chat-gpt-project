@@ -32,6 +32,7 @@ class BotInstanceLock:
         self.path = resolved_database.with_name(
             f"{resolved_database.name}.{bot_name}.bot.lock"
         )
+        self.owner_path = self.path.with_name(f"{self.path.name}.owner")
         self._file: BinaryIO | None = None
 
     def try_acquire(self) -> bool:
@@ -76,10 +77,14 @@ class BotInstanceLock:
         self._file = handle
         try:
             metadata = f"{os.getpid()} {time.time():.6f}".encode("ascii")
-            # Byte zero is reserved for the Windows byte-range lock.
-            handle.seek(1)
-            handle.write(metadata.ljust(64, b" "))
-            handle.flush()
+            descriptor = os.open(
+                self.owner_path,
+                os.O_CREAT | os.O_TRUNC | os.O_WRONLY,
+                0o600,
+            )
+            with os.fdopen(descriptor, "w", encoding="ascii") as owner_file:
+                owner_file.write(metadata.decode("ascii"))
+                owner_file.flush()
         except OSError:
             self.release()
             raise
@@ -88,9 +93,7 @@ class BotInstanceLock:
     def read_owner_metadata(self) -> tuple[int, float] | None:
         """Read the PID and lock-acquisition timestamp left by the lock owner."""
         try:
-            with self.path.open("rb") as metadata_file:
-                metadata_file.seek(1)
-                fields = metadata_file.read(64).decode("ascii").split()
+            fields = self.owner_path.read_text(encoding="ascii").split()
             if len(fields) != 2:
                 return None
             pid = int(fields[0])
