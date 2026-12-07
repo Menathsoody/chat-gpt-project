@@ -172,6 +172,19 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         """CREATE INDEX idx_spam_events_received_at
             ON spam_events (received_at)""",
     )),
+    (9, (
+        """CREATE TABLE supervisor_child_processes (
+            process_name TEXT NOT NULL CHECK (
+                process_name IN ('companion', 'anonymous', 'captcha')
+            ),
+            pid INTEGER NOT NULL CHECK (pid > 0),
+            create_time REAL NOT NULL CHECK (create_time > 0),
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (process_name, pid)
+        )""",
+        """CREATE INDEX idx_supervisor_child_processes_pid
+            ON supervisor_child_processes (pid)""",
+    )),
 )
 
  
