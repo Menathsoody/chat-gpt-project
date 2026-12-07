@@ -212,3 +212,22 @@ async def test_recover_known_telegram_id_completes_reply_mapping_without_resend(
         (message_id, 202),
     )
     assert mapping["telegram_message_id"] == 9902
+
+
+@pytest.mark.asyncio
+async def test_definitive_telegram_rejection_closes_outbox_job_as_failed(database):
+    service = await add_participants(database, 101, 202)
+    result = await service.prepare_message(101, "rejected")
+    message_id = int(result["message_id"])
+    assert await service.mark_delivery_sending(message_id, 202)
+
+    await service.mark_delivery_failed(message_id, 202, "TelegramForbiddenError")
+
+    row = await database.fetch_one(
+        """SELECT status, last_error FROM anonymous_delivery_outbox
+           WHERE message_id = ? AND recipient_telegram_id = ?""",
+        (message_id, 202),
+    )
+    assert row["status"] == "failed"
+    assert row["last_error"] == "TelegramForbiddenError"
+    assert await service.pending_deliveries() == []
