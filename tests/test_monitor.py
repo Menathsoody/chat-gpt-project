@@ -71,3 +71,34 @@ async def test_nvidia_metrics_cancellation_kills_child_process(monkeypatch):
         await task
 
     assert process.killed
+
+
+
+def test_nvidia_parser_reads_all_gpus_and_aggregates_peak_metrics():
+    result = monitor.SystemMonitor._parse_nvidia_output(
+        "NVIDIA GeForce A, 35, 8192, 4096, 55\n"
+        "NVIDIA GeForce B, 97, 12288, 11000, 82\n"
+    )
+
+    assert result is not None
+    assert len(result["devices"]) == 2
+    assert result["devices"][1]["name"] == "NVIDIA GeForce B"
+    assert result["utilization_percent"] == "97.0"
+    assert result["temperature_c"] == "82.0"
+    assert result["vram_used_mib"] == "15096"
+    assert result["vram_total_mib"] == "20480"
+    assert result["vram_percent"] == "89.5"
+
+
+def test_nvidia_parser_rejects_malformed_rows():
+    assert monitor.SystemMonitor._parse_nvidia_output("GPU, 20, 8192\n") is None
+
+
+def test_nvidia_parser_handles_unavailable_metrics_without_fake_zero():
+    result = monitor.SystemMonitor._parse_nvidia_output("GPU, N/A, N/A, N/A, N/A\n")
+
+    assert result is not None
+    assert result["utilization_percent"] == "N/A"
+    assert result["temperature_c"] == "N/A"
+    assert result["vram_percent"] == "N/A"
+    assert result["vram_total_mib"] == "N/A"
