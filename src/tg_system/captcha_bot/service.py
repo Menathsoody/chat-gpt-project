@@ -204,6 +204,7 @@ class CaptchaService:
             if parsed != row["challenge_number"]:
                 return {"status": "incorrect", "message_id": message_id}
 
+            next_at = self._iso(now + self._interval())
             await connection.execute(
                 """INSERT INTO captcha_scores (telegram_id, points, updated_at)
                    VALUES (?, 1, ?)
