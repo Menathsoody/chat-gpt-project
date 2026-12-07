@@ -7,7 +7,8 @@ from aiogram.exceptions import TelegramRetryAfter
 from aiogram.methods import SendMessage
 
 from tg_system.anonymous_bot.handlers import (
-    _deliver_to_recipient,\n    _deliver_to_recipient_cancellation_safe,
+    _deliver_to_recipient,
+    _deliver_to_recipient_cancellation_safe,
     _record_delivery_with_retry,
     _send_message_with_rate_limit_retry,
     _SendPacer,
@@ -17,7 +18,8 @@ from tg_system.anonymous_bot.handlers import (
 class FlakyAnonymousService:
     def __init__(self, failures: int) -> None:
         self.failures = failures
-        self.calls: list[tuple[int, int, int]] = []\n        self.uncertain: list[tuple[int, int, str, int | None]] = []
+        self.calls: list[tuple[int, int, int]] = []
+        self.uncertain: list[tuple[int, int, str, int | None]] = []
 
     async def mark_delivery_sending(self, message_id: int, recipient_id: int) -> bool:
         return True
