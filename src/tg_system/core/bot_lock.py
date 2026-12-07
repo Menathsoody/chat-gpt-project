@@ -39,7 +39,11 @@ class BotInstanceLock:
         if self._file is not None:
             return True
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        handle = self.path.open("a+b")
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        if os.name == "nt":
+            flags |= getattr(os, "O_BINARY", 0)
+        descriptor = os.open(self.path, flags, 0o600)
+        handle = os.fdopen(descriptor, "r+b")
         try:
             handle.seek(0, os.SEEK_END)
             if handle.tell() == 0:
