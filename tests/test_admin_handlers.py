@@ -3,7 +3,8 @@
 import pytest
 
 from tg_system.admin_bot.handlers import (
-    _load_anonymous_logs,\n    _load_scores_page,
+    _load_anonymous_logs,
+    _load_scores_page,
     _parse_anonymous_log_limit,
     _parse_page_number,
     _parse_telegram_id,
