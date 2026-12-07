@@ -7,7 +7,7 @@ import pytest
 
 from tg_system.core.access import AccessService
 from tg_system.core.database import Database
-from tg_system.core.spam_guard import SPAM_BLOCK_REASON, SpamGuard
+from tg_system.core.spam_guard import (\n    SPAM_BLOCK_REASON,\n    SpamGuard,\n    is_allowed_status,\n)
 
 
 class Clock:
@@ -152,3 +152,16 @@ async def test_future_dated_events_do_not_trigger_spam_block(database) -> None:
     guard = SpamGuard(database, now=clock, message_limit=2)
 
     assert await guard.check(70707, "companion") == "allowed"
+
+
+@pytest.mark.parametrize(
+    ("status", "allowed"),
+    [
+        ("allowed", True),
+        ("forbidden", False),
+        ("blocked", False),
+        ("newly_blocked", False),
+    ],
+)
+def test_only_explicitly_allowed_spam_status_passes_to_handlers(status, allowed):
+    assert is_allowed_status(status) is allowed
