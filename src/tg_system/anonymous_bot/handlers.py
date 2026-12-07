@@ -4,7 +4,7 @@ import asyncio
 import logging
 
 from aiogram import Bot, Router
-from aiogram.exceptions import TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.filters import CommandStart
 from aiogram.types import Message
 
@@ -135,6 +135,26 @@ async def _deliver_to_recipient(
         sent = await _send_message_with_rate_limit_retry(
             bot, recipient_id, text, reply_to_message_id, pacer
         )
+    except (TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter) as exc:
+        try:
+            await service.mark_delivery_failed(
+                message_id, recipient_id, f"{type(exc).__name__}: {exc}"
+            )
+        except Exception:
+            logger.exception(
+                "Could not persist definitive Anonymous delivery failure: "
+                "internal_message_id=%s recipient_id=%s",
+                message_id,
+                recipient_id,
+            )
+        logger.warning(
+            "Telegram definitively rejected Anonymous delivery: "
+            "internal_message_id=%s recipient_id=%s error=%s",
+            message_id,
+            recipient_id,
+            type(exc).__name__,
+        )
+        return False, False
     except Exception as exc:
         try:
             await service.mark_delivery_uncertain(
