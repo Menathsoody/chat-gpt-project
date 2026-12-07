@@ -145,36 +145,41 @@ class CaptchaService:
         task_expires_at: str,
     ) -> bool:
         """Persist delivery only if the same challenge is still active."""
-        now = self._now()
-        delivered_at = self._iso(now)
-        expires_at = self._iso(now + timedelta(minutes=30))
-        changed = await self._database.execute(
-            """UPDATE captcha_state
-               SET task_message_id = ?, task_delivered_at = ?,
-                   task_expires_at = ?, delivery_state = 'delivered', updated_at = ?
-               WHERE telegram_id = ? AND task_status = 'active'
-                 AND delivery_state = 'sending'
-                 AND challenge_number = ? AND task_expires_at = ?
-                 AND task_message_id IS NULL""",
-            (
-                message_id, delivered_at, expires_at, delivered_at,
-                telegram_id, challenge_number, task_expires_at,
-            ),
-        )
-        if changed == 1:
-            return True
+        async with self._database.transaction() as connection:
+            now = self._now()
+            delivered_at = self._iso(now)
+            expires_at = self._iso(now + timedelta(minutes=30))
+            cursor = await connection.execute(
+                """UPDATE captcha_state
+                   SET task_message_id = ?, task_delivered_at = ?,
+                       task_expires_at = ?, delivery_state = 'delivered', updated_at = ?
+                   WHERE telegram_id = ? AND task_status = 'active'
+                     AND delivery_state = 'sending'
+                     AND challenge_number = ? AND task_expires_at = ?
+                     AND task_message_id IS NULL""",
+                (
+                    message_id, delivered_at, expires_at, delivered_at,
+                    telegram_id, challenge_number, task_expires_at,
+                ),
+            )
+            changed = cursor.rowcount
+            await cursor.close()
+            if changed == 1:
+                return True
 
-        # A commit may succeed even if the caller observes a transient error.
-        # Treat the same already-persisted Telegram message ID as success.
-        existing = await self._database.fetch_one(
-            """SELECT 1 FROM captcha_state
-               WHERE telegram_id = ? AND task_status = 'active'
-                 AND delivery_state = 'delivered'
-                 AND challenge_number = ? AND task_message_id = ?
-                 AND task_delivered_at IS NOT NULL""",
-            (telegram_id, challenge_number, message_id),
-        )
-        return existing is not None
+            # A commit may succeed even if the caller observes a transient error.
+            # Treat the same already-persisted Telegram message ID as success.
+            cursor = await connection.execute(
+                """SELECT 1 FROM captcha_state
+                   WHERE telegram_id = ? AND task_status = 'active'
+                     AND delivery_state = 'delivered'
+                     AND challenge_number = ? AND task_message_id = ?
+                     AND task_delivered_at IS NOT NULL""",
+                (telegram_id, challenge_number, message_id),
+            )
+            existing = await cursor.fetchone()
+            await cursor.close()
+            return existing is not None
 
     async def answer(self, telegram_id: int, raw_answer: str) -> dict[str, object]:
         """Apply an answer once, including expiry and score update atomically."""
