@@ -213,6 +213,49 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
                )
            WHERE task_status = 'active' AND task_message_id IS NOT NULL""",
     )),
+    (12, (
+        """ALTER TABLE captcha_state ADD COLUMN delivery_state TEXT NOT NULL
+            DEFAULT 'pending'
+            CHECK (delivery_state IN ('pending', 'sending', 'delivered', 'uncertain'))""",
+        """UPDATE captcha_state SET delivery_state = CASE
+            WHEN task_status = 'active' AND task_delivered_at IS NOT NULL
+                THEN 'delivered'
+            WHEN task_status = 'active'
+                THEN 'uncertain'
+            ELSE 'pending'
+        END""",
+    )),
+    (13, (
+        """CREATE TABLE blackjack_sessions (
+            telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
+            state_json TEXT NOT NULL CHECK (length(state_json) BETWEEN 2 AND 200000),
+            updated_at TEXT NOT NULL
+        )""",
+        """ALTER TABLE spam_events RENAME TO spam_events_v12""",
+        """CREATE TABLE spam_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            telegram_id INTEGER NOT NULL REFERENCES users(telegram_id) ON DELETE CASCADE,
+            bot_name TEXT NOT NULL CHECK (bot_name IN ('companion', 'anonymous', 'blackjack')),
+            received_at TEXT NOT NULL
+        )""",
+        """INSERT INTO spam_events (id, telegram_id, bot_name, received_at)
+           SELECT id, telegram_id, bot_name, received_at FROM spam_events_v12""",
+        """DROP TABLE spam_events_v12""",
+        """CREATE INDEX idx_spam_events_user_time ON spam_events (telegram_id, received_at)""",
+        """CREATE INDEX idx_spam_events_received_at ON spam_events (received_at)""",
+        """ALTER TABLE supervisor_child_processes RENAME TO supervisor_child_processes_v12""",
+        """CREATE TABLE supervisor_child_processes (
+            process_name TEXT NOT NULL CHECK (process_name IN ('companion', 'anonymous', 'captcha', 'blackjack')),
+            pid INTEGER NOT NULL CHECK (pid > 0),
+            create_time REAL NOT NULL CHECK (create_time > 0),
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (process_name, pid)
+        )""",
+        """INSERT INTO supervisor_child_processes (process_name, pid, create_time, updated_at)
+           SELECT process_name, pid, create_time, updated_at FROM supervisor_child_processes_v12""",
+        """DROP TABLE supervisor_child_processes_v12""",
+        """CREATE INDEX idx_supervisor_child_processes_pid ON supervisor_child_processes (pid)""",
+    )),
 )
 
  
@@ -485,7 +528,26 @@ class Database:
         """Run statements atomically; use the yielded connection only in this block."""
         async with self._lock:
             connection = self._require_connection()
-            await connection.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = await connection.execute("BEGIN IMMEDIATE")
+                await cursor.close()
+            except BaseException:
+                # aiosqlite may still execute a queued BEGIN after its awaiting
+                # task is cancelled. Queue ROLLBACK behind it to reset the shared
+                # connection before another coroutine can use it.
+                try:
+                    rollback_task = asyncio.create_task(connection.rollback())
+                    await asyncio.shield(rollback_task)
+                except sqlite3.OperationalError as rollback_error:
+                    if "no transaction is active" not in str(rollback_error).lower():
+                        logger.exception(
+                            "Could not roll back failed SQLite transaction start"
+                        )
+                except Exception:
+                    logger.exception(
+                        "Could not roll back failed SQLite transaction start"
+                    )
+                raise
             try:
                 yield connection
             except BaseException:

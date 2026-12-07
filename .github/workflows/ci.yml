@@ -9,9 +9,7 @@ concurrency:
 
 on:
   push:
-    branches: [main]
   pull_request:
-    branches: [main]
 
 jobs:
   test:
@@ -40,6 +38,8 @@ jobs:
           docker compose -f compose.yaml -f compose.gpu.yaml config --quiet
       - name: Build Docker image
         run: docker build --tag tg-system:ci .
+      - name: Build CUDA runtime image
+        run: docker build --file Dockerfile.gpu --tag tg-system:gpu-ci .
 
   windows-tests:
     runs-on: windows-latest

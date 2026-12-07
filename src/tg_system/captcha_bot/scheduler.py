@@ -49,6 +49,13 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
         raise ValueError("Scheduler interval must be positive")
 
     pending_persistence: dict[int, tuple[int, str, int]] = {}
+    recovered = await service.recover_uncertain_deliveries()
+    if recovered:
+        logger.warning(
+            "Marked %s CAPTCHA deliveries uncertain after process restart; "
+            "they will not be resent automatically",
+            recovered,
+        )
 
     while True:
         try:
@@ -71,38 +78,38 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                         "Could not notify user %s about expired CAPTCHA", chat_id
                     )
 
+            # Retry only persistence for sends confirmed by Telegram during this
+            # process. A restart converts leftover "sending" states to "uncertain".
+            for telegram_id, pending in list(pending_persistence.items()):
+                number, expires_at, message_id = pending
+                try:
+                    saved = await _persist_message_id(
+                        service,
+                        telegram_id,
+                        message_id,
+                        challenge_number=number,
+                        task_expires_at=expires_at,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Could not persist previously delivered CAPTCHA "
+                        "message ID for user %s; will retry without resending",
+                        telegram_id,
+                    )
+                    continue
+                pending_persistence.pop(telegram_id, None)
+                if not saved:
+                    logger.warning(
+                        "Previously delivered CAPTCHA challenge for user %s "
+                        "is no longer pending",
+                        telegram_id,
+                    )
+
             for telegram_id in await service.due_user_ids():
                 challenge = await service.activate_due(telegram_id)
                 if challenge is None:
                     continue
                 number, expires_at = challenge
-                pending = pending_persistence.get(telegram_id)
-                if pending is not None and pending[:2] == challenge:
-                    try:
-                        saved = await _persist_message_id(
-                            service,
-                            telegram_id,
-                            pending[2],
-                            challenge_number=number,
-                            task_expires_at=expires_at,
-                        )
-                    except Exception:
-                        logger.exception(
-                            "Could not persist previously delivered CAPTCHA "
-                            "message ID for user %s; will retry without resending",
-                            telegram_id,
-                        )
-                        continue
-                    pending_persistence.pop(telegram_id, None)
-                    if not saved:
-                        logger.warning(
-                            "Previously delivered CAPTCHA challenge for user %s "
-                            "is no longer pending",
-                            telegram_id,
-                        )
-                    continue
-                if pending is not None:
-                    pending_persistence.pop(telegram_id, None)
 
                 try:
                     sent = await bot.send_message(
@@ -110,41 +117,58 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                         f"CAPTCHA-задание: напиши число {number}. На ответ есть 30 минут.",
                     )
                 except TelegramRetryAfter as exc:
+                    retry_delay = timedelta(seconds=max(1, exc.retry_after))
+                    if retry_delay >= timedelta(minutes=30):
+                        await service.mark_delivery_uncertain(
+                            telegram_id,
+                            challenge_number=number,
+                            task_expires_at=expires_at,
+                        )
+                        logger.warning(
+                            "Telegram rate limit for user %s exceeds the CAPTCHA "
+                            "delivery retry window; automatic resend disabled",
+                            telegram_id,
+                        )
+                    else:
+                        await service.defer_failed_delivery(
+                            telegram_id,
+                            challenge_number=number,
+                            task_expires_at=expires_at,
+                            retry_delay=retry_delay,
+                        )
+                        logger.warning(
+                            "Telegram rate-limited CAPTCHA delivery to user %s; "
+                            "retrying after %s seconds",
+                            telegram_id,
+                            exc.retry_after,
+                        )
+                    continue
+                except (TelegramForbiddenError, TelegramBadRequest) as exc:
+                    retry_delay = timedelta(minutes=30)
                     await service.defer_failed_delivery(
                         telegram_id,
                         challenge_number=number,
                         task_expires_at=expires_at,
-                        retry_delay=timedelta(seconds=max(1, exc.retry_after)),
+                        retry_delay=retry_delay,
                     )
                     logger.warning(
-                        "Telegram rate-limited CAPTCHA delivery to user %s; "
-                        "retrying after %s seconds",
+                        "Telegram rejected CAPTCHA delivery to user %s (%s); "
+                        "the same challenge will be retried after %s minutes",
                         telegram_id,
-                        exc.retry_after,
-                    )
-                    continue
-                except (TelegramForbiddenError, TelegramBadRequest):
-                    await service.defer_failed_delivery(
-                        telegram_id,
-                        challenge_number=number,
-                        task_expires_at=expires_at,
-                        retry_delay=timedelta(minutes=30),
-                    )
-                    logger.exception(
-                        "Telegram permanently rejected CAPTCHA delivery to user %s; "
-                        "retrying after a 30-minute backoff; response timer starts after delivery",
-                        telegram_id,
+                        type(exc).__name__,
+                        int(retry_delay.total_seconds() // 60),
                     )
                     continue
                 except Exception:
-                    await service.defer_failed_delivery(
+                    await service.mark_delivery_uncertain(
                         telegram_id,
                         challenge_number=number,
                         task_expires_at=expires_at,
-                        retry_delay=timedelta(minutes=1),
                     )
                     logger.exception(
-                        "Could not send CAPTCHA challenge to user %s", telegram_id
+                        "CAPTCHA delivery outcome is uncertain for user %s; "
+                        "automatic resend disabled to avoid duplicate challenges",
+                        telegram_id,
                     )
                     continue
 

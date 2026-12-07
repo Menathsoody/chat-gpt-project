@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import math
 import os
+import time
 from pathlib import Path
 from typing import BinaryIO
 
@@ -31,6 +33,7 @@ class BotInstanceLock:
         self.path = resolved_database.with_name(
             f"{resolved_database.name}.{bot_name}.bot.lock"
         )
+        self.owner_path = self.path.with_name(f"{self.path.name}.owner")
         self._file: BinaryIO | None = None
 
     def try_acquire(self) -> bool:
@@ -69,7 +72,39 @@ class BotInstanceLock:
                 return False
             raise
         self._file = handle
+        try:
+            metadata = f"{os.getpid()} {time.time():.6f}"
+            descriptor = os.open(
+                self.owner_path,
+                os.O_CREAT | os.O_TRUNC | os.O_WRONLY,
+                0o600,
+            )
+            with os.fdopen(descriptor, "w", encoding="ascii") as owner_file:
+                owner_file.write(metadata)
+                owner_file.flush()
+        except OSError:
+            self.release()
+            raise
         return True
+
+    def read_owner_metadata(self) -> tuple[int, float] | None:
+        """Read the PID and acquisition timestamp of the current lock owner."""
+        try:
+            fields = self.owner_path.read_text(encoding="ascii").split()
+            if len(fields) != 2:
+                return None
+            pid = int(fields[0])
+            started_at = float(fields[1])
+        except (OSError, UnicodeError, ValueError):
+            return None
+        if (
+            pid <= 0
+            or not math.isfinite(started_at)
+            or started_at <= 0
+            or started_at > time.time() + 60
+        ):
+            return None
+        return pid, started_at
 
     async def acquire(
         self, *, wait: bool = False, poll_interval: float = 0.5

@@ -31,6 +31,7 @@ class _SendPacer:
         self._lock = asyncio.Lock()
         self._next_send_at = 0.0
         self._next_chat_send_at: dict[int, float] = {}
+        self._calls = 0
 
     async def wait_turn(self, chat_id: int | None = None) -> None:
         loop = asyncio.get_running_loop()
@@ -49,6 +50,13 @@ class _SendPacer:
                         self._next_chat_send_at[chat_id] = (
                             now + self._per_chat_interval
                         )
+                    self._calls += 1
+                    if self._calls % 256 == 0:
+                        self._next_chat_send_at = {
+                            key: deadline
+                            for key, deadline in self._next_chat_send_at.items()
+                            if deadline > now
+                        }
                     return
             # Do not hold the global lock while one chat is waiting for its own limit.
             await asyncio.sleep(delay)

@@ -1,12 +1,12 @@
 # tg система
 
-Модульная экосистема независимых Telegram-приложений: Admin Bot, AI Companion, Anonymous Bot и CAPTCHA Challenge. Каждый бот запускается отдельным процессом; общая инфраструктура использует SQLite и Supervisor.
+Модульная экосистема независимых Telegram-приложений: Admin Bot, Blackjack, AI Companion, Anonymous Bot и CAPTCHA Challenge. Каждый бот запускается отдельным процессом; общая инфраструктура использует SQLite и Supervisor.
 
 Стек: Python 3.11+, aiogram 3, asyncio, SQLite. AI Companion может запускать локальный llama.cpp server отдельным процессом или подключаться к внешнему совместимому API.
 
 ## Текущее состояние
 
-Созданы общая конфигурация, логирование, SQLite-слой с миграциями, Process Supervisor, Admin Bot, CAPTCHA Challenge Bot, Anonymous Bot и базовая реализация AI Companion.
+Созданы общая конфигурация, логирование, SQLite-слой с миграциями, Process Supervisor, Admin Bot, CAPTCHA Challenge Bot, Anonymous Bot и базовая реализация AI Companion. **Blackjack Bot реализован как самостоятельная одиночная игра** против 1 или 3 ИИ-соперников, с сохранением партии, предметами, событиями и управлением через Supervisor. События выбираются случайно в раундах 4, 8, 12 и далее через каждые четыре раунда; каждое действует один раунд. Реализованы «Игра до 17», «Открытые карты», «Двойная цена» (удваивает урон за проигрыш, но не отдельный штраф за перебор) и «Три карты».
 
 ## Установка
 
@@ -89,6 +89,12 @@ Process start/stop/restart commands are queued in SQLite and handled by Supervis
 The queue provides **at-least-once execution**, not exactly-once execution. Supervisor returns any command left in `processing` to `pending` at the start of each monitor cycle, recovering both after a Supervisor restart and after a temporary database failure while saving a result. If a process action succeeds but its result is not committed, that action may run again; `start` and `stop` converge safely, while a queued `restart` can cause an additional restart. Per-bot OS locks prevent two instances from polling Telegram simultaneously, but they do not make process actions exactly-once. A command marked `done` means Supervisor completed the requested lifecycle operation; it does not guarantee that the Telegram bot will remain healthy afterward.
 
 
+## Blackjack Bot
+
+Blackjack запускается отдельно и не использует whitelist. Добавь токен в `.env` как `TG_SYSTEM_BLACKJACK_BOT_TOKEN`. Запустить через Admin Bot: `/startbot blackjack`; остановить: `/stopbot blackjack`. Игрок начинает через `/newgame` (три ИИ-соперника по умолчанию) или `/newgame 1`; продолжить сохранённую игру — `/resume`. Игровое состояние сохраняется в SQLite.
+
+Реализованы карты, раунды, фишки, предметы (включая использование ИИ-соперниками в их ход), сохранение и восстановление игры, защита от устаревших callback-кнопок, а также все четыре события. «Игра до 17» устанавливает предел перебора 17; «Открытые карты» показывает карты соперников; «Двойная цена» удваивает фиксированный урон раунда; «Три карты» раздаёт каждому активному игроку три карты. События выбираются случайно в раундах 4, 8, 12 и далее через каждые четыре раунда. Подробности: [docs/blackjack-events.md](docs/blackjack-events.md).
+
 ## CAPTCHA Challenge Bot
 
 CAPTCHA Challenge реализован как отдельный асинхронный процесс:
@@ -99,7 +105,7 @@ python -m tg_system.captcha_bot
 
 Пользователь должен быть добавлен владельцем в whitelist через Admin Bot. После первого `/start` задание назначается через случайные 5–8 часов. Каждое задание действует 30 минут, допускает повторные попытки и начисляет ровно один балл за правильный ответ. После успеха или истечения срока следующий интервал отсчитывается заново. Состояние и баллы сохраняются в SQLite и переживают перезапуск процесса.
 
-Supervisor может запускать CAPTCHA Bot командой `/startbot captcha`, если в окружении настроен `TG_SYSTEM_CAPTCHA_BOT_TOKEN`. Если процесс завершился после активации задания, но до сохранения ID отправленного сообщения, планировщик после перезапуска повторно отправит то же задание с исходным сроком действия. При аварии строго между успешной отправкой Telegram и сохранением message ID возможна повторная доставка того же задания; начисление балла всё равно остаётся однократным. 30-минутное окно ответа начинается после успешной отправки и сохранения Telegram message ID, а не при создании задания. Если результат отправки или сохранения ID неопределён, то же задание остаётся активным и не истекает до подтверждённой доставки; повторная отправка откладывается согласно типу ошибки. Для Telegram 429 учитывается `retry_after`; `Forbidden`/`BadRequest` приводят к длинной 30-минутной задержке перед следующей попыткой. Если Telegram всё же доставил первую копию, пользователь может ответить на неё; повторная попытка может прислать дубликат того же номера, но не заменит его новым заданием.
+Supervisor может запускать CAPTCHA Bot командой `/startbot captcha`, если в окружении настроен `TG_SYSTEM_CAPTCHA_BOT_TOKEN`. Перед сетевой отправкой задание атомарно переводится в `sending`. После успешного ответа Telegram ID сообщения сохраняется вместе с `task_delivered_at`, а 30-минутное окно ответа начинается именно от этого момента. После перезапуска задания, оставшиеся в `sending`, консервативно переводятся в `uncertain` и автоматически не отправляются повторно: это исключает дубликаты, если Telegram успел принять запрос до аварии. Если сообщение фактически дошло, пользователь всё ещё может ответить в течение 30 минут после фиксации неопределённого результата; если не дошло, задание тихо истечёт. Подтверждённый Telegram 429 повторяется с учётом `retry_after`, но только если повтор укладывается в исходное окно доставки. При `Forbidden` и `BadRequest` тот же challenge откладывается на 30 минут и повторяется без сброса очков; для неоднозначных сетевых ошибок повторная отправка отключена, чтобы не создавать дубликаты. Миграция 12 также помечает старые активные задания без сохранённого message ID как `uncertain`, чтобы не отправлять их вслепую.
 
 
 ## Anonymous Bot
@@ -118,7 +124,7 @@ python -m tg_system.anonymous_bot
 
 ### Global anti-spam
 
-Companion and Anonymous share one anti-spam counter across both bots: 10 incoming messages within a rolling 2-second window create a 30-minute block for both Companion and Anonymous. The check includes commands and unsupported message types. Anonymous also keeps its separate one-message-per-minute sending limit. CAPTCHA is deliberately excluded from this anti-spam guard: users may make unlimited attempts during an active 30-minute challenge. The anti-spam event table stores only the recent rolling window and is cleaned as new messages arrive.
+Companion, Anonymous and Blackjack share one anti-spam counter: 10 incoming messages within a rolling 2-second window create a 30-minute block for all three bots. The check includes commands and unsupported message types. Anonymous also keeps its separate one-message-per-minute sending limit. CAPTCHA is deliberately excluded from this anti-spam guard: users may make unlimited attempts during an active 30-minute challenge. The anti-spam event table stores only the recent rolling window and is cleaned as new messages arrive.
 
 Supervisor запускает процесс командой `/startbot anonymous`, если задан `TG_SYSTEM_ANONYMOUS_BOT_TOKEN`.
 
@@ -182,7 +188,7 @@ For NVIDIA GPU access with managed mode, install a compatible NVIDIA driver and 
 docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
 ```
 
-The GPU override reserves all available NVIDIA GPUs for the Supervisor container. It does not install drivers or the NVIDIA Container Toolkit. If GPU access is not available, use CPU settings or external mode. A managed server in this Linux container requires a Linux `llama-server` executable; a Windows `llama-server.exe` cannot run inside this Linux image.
+The GPU override builds `Dockerfile.gpu` on the NVIDIA CUDA 12.8.1 runtime image, uses that image for both services, reserves all available NVIDIA GPUs for Supervisor, and supplies CUDA library paths to the managed child process. The host driver must support CUDA 12.8.1; check `nvidia-smi` and choose a CUDA runtime image no newer than the driver supports. If your driver supports an older CUDA version, change the base image tag in `Dockerfile.gpu` and build `llama-server` against a compatible runtime. The host driver and NVIDIA Container Toolkit are not installed by the image. If GPU access is unavailable, use CPU settings or external mode. A managed server in this Linux container requires a Linux `llama-server` executable; a Windows `llama-server.exe` cannot run inside this Linux image.
 
 When Admin Bot runs in Docker, `/pc` reports metrics visible from its container, not a complete view of the Docker host. GPU telemetry may be unavailable there. Use host-level monitoring when you need physical host temperatures or full GPU telemetry.
 
