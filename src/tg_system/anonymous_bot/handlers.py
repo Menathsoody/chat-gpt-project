@@ -203,7 +203,7 @@ async def recover_pending_deliveries(
         )
         if was_delivered and not mapping_not_saved:
             delivered += 1
-        elif was_delivered or not was_delivered:
+        else:
             uncertain += 1
     return {
         "interrupted_marked_uncertain": interrupted,
