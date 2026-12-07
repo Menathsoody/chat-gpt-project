@@ -7,6 +7,7 @@ import pytest
 
 from tg_system.anonymous_bot.service import AnonymousService
 from tg_system.core.access import AccessService
+from tg_system.core.database import Database
 
 
 class Clock:
@@ -270,3 +271,49 @@ async def test_pending_delivery_is_cancelled_after_recipient_is_blocked(database
         (message_id, 202),
     )
     assert row["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_clock_is_read_after_waiting_for_sqlite_lock(
+    database, monkeypatch
+):
+    second = Database(database.path, busy_timeout_ms=5000)
+    await second.open()
+    clock = Clock()
+    first_transaction = None
+    transaction_open = False
+    try:
+        access = AccessService(second)
+        await access.add_to_whitelist(90909, ("anonymous",))
+        service = AnonymousService(second, now=clock)
+        assert await service.register(90909)
+        await second.execute(
+            """INSERT INTO anonymous_rate_limits (telegram_id, last_message_at)
+               VALUES (?, ?)""",
+            (90909, (clock() - timedelta(seconds=59)).isoformat()),
+        )
+
+        first_transaction = database.transaction()
+        await first_transaction.__aenter__()
+        transaction_open = True
+        begin_started = asyncio.Event()
+        original_execute = second._connection.execute
+
+        async def tracked_execute(query, parameters=()):
+            if query == "BEGIN IMMEDIATE":
+                begin_started.set()
+            return await original_execute(query, parameters)
+
+        monkeypatch.setattr(second._connection, "execute", tracked_execute)
+        task = asyncio.create_task(service.prepare_message(90909, "after waiting"))
+        await asyncio.wait_for(begin_started.wait(), timeout=1)
+        clock.advance(minutes=2)
+        await first_transaction.__aexit__(None, None, None)
+        transaction_open = False
+
+        result = await asyncio.wait_for(task, timeout=2)
+        assert result["status"] == "accepted"
+    finally:
+        if transaction_open and first_transaction is not None:
+            await first_transaction.__aexit__(None, None, None)
+        await second.close()
