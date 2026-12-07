@@ -9,6 +9,7 @@ from aiogram.types import Message
 from tg_system.ai_companion.service import CompanionService, QueueFullError
 from tg_system.core.activity import ActivityTracker
 from tg_system.core.spam_guard import SpamGuard
+from tg_system.core.telegram_text import split_telegram_text
 
 logger = logging.getLogger(__name__)
 
@@ -65,8 +66,7 @@ def build_router(
             logger.exception("Companion request failed for telegram_id=%s", message.from_user.id)
             await message.answer("Не удалось получить ответ от модели. Попробуй позже.")
         else:
-            # Telegram messages are limited to 4096 characters.
-            for offset in range(0, len(answer), 4000):
-                await message.answer(answer[offset:offset + 4000])
+            for chunk in split_telegram_text(answer, 4000):
+                await message.answer(chunk)
 
     return router
