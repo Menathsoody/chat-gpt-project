@@ -45,7 +45,7 @@ async def test_process_status_uses_live_lock_and_bounded_latest_event_history(da
         lock.release()
 
     assert lines[1] == (
-        "• companion: работает (блокировка активна); PID: —; "
+        "• companion: работает (блокировка активна); PID: 8765; "
         "запуск: 2026-12-06T11:01:00+00:00; "
         "последняя авария: 2026-12-06T11:00:00+00:00"
     )
