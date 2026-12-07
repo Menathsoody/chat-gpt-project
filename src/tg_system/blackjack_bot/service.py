@@ -41,6 +41,7 @@ def _decode(raw: str) -> Game:
         pending_cards=[Card(**card) for card in data["pending_cards"]],
         event_name=data.get("event_name"),
         revealed=bool(data.get("revealed", False)),
+        revision=int(data.get("revision", 0)),
     )
 
 

@@ -35,7 +35,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
                 [
                     InlineKeyboardButton(
                         text=f"Взять {card.display()}",
-                        callback_data=f"bj:card:{index}",
+                        callback_data=f"bj:{game.revision}:card:{index}",
                     )
                 ]
                 for index, card in enumerate(game.pending_cards)
@@ -45,7 +45,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
                 [
                     InlineKeyboardButton(
                         text=f"Убрать {card.display()}",
-                        callback_data=f"bj:card:{index}",
+                        callback_data=f"bj:{game.revision}:card:{index}",
                     )
                 ]
                 for index, card in enumerate(game.human.cards)
@@ -55,7 +55,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
                 [
                     InlineKeyboardButton(
                         text=player.name,
-                        callback_data=f"bj:target:{index}",
+                        callback_data=f"bj:{game.revision}:target:{index}",
                     )
                 ]
                 for index, player in enumerate(
@@ -65,8 +65,8 @@ def _keyboard(game) -> InlineKeyboardMarkup:
         else:
             rows = [
                 [
-                    InlineKeyboardButton(text="Взять карту", callback_data="bj:hit"),
-                    InlineKeyboardButton(text="Остановиться", callback_data="bj:stand"),
+                    InlineKeyboardButton(text="Взять карту", callback_data=f"bj:{game.revision}:hit"),
+                    InlineKeyboardButton(text="Остановиться", callback_data=f"bj:{game.revision}:stand"),
                 ]
             ]
             if game.human.inventory:
@@ -74,7 +74,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
                     [
                         InlineKeyboardButton(
                             text=ITEM_LABELS[item],
-                            callback_data=f"bj:use:{item}",
+                            callback_data=f"bj:{game.revision}:use:{item}",
                         )
                         for item in game.human.inventory
                     ]
@@ -84,7 +84,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
             [
                 InlineKeyboardButton(
                     text=ITEM_LABELS[item],
-                    callback_data=f"bj:item:{item}",
+                    callback_data=f"bj:{game.revision}:item:{item}",
                 )
             ]
             for item in game.pending_items
@@ -94,12 +94,12 @@ def _keyboard(game) -> InlineKeyboardMarkup:
             [
                 InlineKeyboardButton(
                     text="Следующий раунд",
-                    callback_data="bj:next",
+                    callback_data=f"bj:{game.revision}:next",
                 )
             ]
         ]
     elif game.phase == "finished":
-        rows = [[InlineKeyboardButton(text="Новая игра", callback_data="bj:new")]]
+        rows = [[InlineKeyboardButton(text="Новая игра", callback_data=f"bj:{game.revision}:new")]]
 
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -242,38 +242,47 @@ def build_router(
 
             result = None
             parts = callback.data.split(":")
+            if len(parts) < 3 or not parts[1].isdigit() or int(parts[1]) != game.revision:
+                await callback.answer("Эта кнопка устарела. Используйте /resume.", show_alert=True)
+                return
+            action_name = action_args[0]
+            action_args = parts[3:]
             try:
-                if parts[1] == "hit":
+                if action_name == "hit":
                     card = hit(game)
                     await callback.answer(f"Вам выпала {card.display()}")
                     if game.human.busted:
                         finish_round(game)
                         result = resolve_round(game)
-                elif parts[1] == "stand":
+                elif action_name == "stand":
                     stand(game)
                     result = resolve_round(game)
                     await callback.answer("Раунд завершён.")
-                elif parts[1] == "item":
-                    choose_item(game, parts[2])
+                elif action_name == "item":
+                    choose_item(game, action_args[0])
                     await callback.answer("Предмет добавлен.")
-                elif parts[1] == "use":
-                    cards = use_item(game, parts[2])
+                elif action_name == "use":
+                    cards = use_item(game, action_args[0])
                     if game.pending_choice == "cheater":
                         await callback.answer("Выберите соперника.")
                     elif cards:
                         await callback.answer("Выберите карту.")
                     else:
                         await callback.answer("Предмет использован.")
-                elif parts[1] == "card":
-                    choose_card(game, int(parts[2]))
+                elif action_name == "card":
+                    choose_card(game, int(action_args[0]))
                     await callback.answer("Выбор сохранён.")
-                elif parts[1] == "target":
-                    card = choose_target(game, int(parts[2]))
+                elif action_name == "target":
+                    card = choose_target(game, int(action_args[0]))
                     await callback.answer(f"Соперник получил {card.display()}.")
-                elif parts[1] == "next":
+                elif action_name == "next":
                     next_round(game)
+                    if game.phase == "playing" and game.human.busted:
+                        game.turn_index = 1
+                        finish_round(game)
+                        result = resolve_round(game)
                     await callback.answer("Следующий раунд.")
-                elif parts[1] == "new":
+                elif action_name == "new":
                     game = start_game(user_id, 3)
                     await callback.answer("Новая игра.")
                 else:
@@ -286,6 +295,7 @@ def build_router(
                 )
                 return
 
+            game.revision += 1
             await service.save(game)
             text = _render(game, result)
             keyboard = _keyboard(game)

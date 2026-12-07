@@ -1,4 +1,4 @@
-# Blackjack events
+# Blackjack events and AI behavior
 
 Events are selected randomly at the start of rounds 4, 8, 12, and every fourth round thereafter. Exactly one event is active for that round.
 
@@ -7,4 +7,6 @@ Events are selected randomly at the start of rounds 4, 8, 12, and every fourth r
 - **Двойная цена** — the fixed damage for losing the round is doubled. The separate four-chip bust penalty is unchanged.
 - **Три карты** — every active player receives three cards at the start of the round instead of two.
 
-At the next round, the event is cleared and normal rules return unless the next round is another event round. Older saved sessions remain readable: a missing player bust limit defaults to 25.
+At the next round, the event is cleared and normal rules return unless the next round is another event round.
+
+AI opponents use items only during their own turn. They use syringes because there is no chip cap, use scissors only when removing a card can rescue a busted hand, use dice to choose the card that best approaches their stopping score without busting, and use the trickster against a human hand close to its bust limit. Their ordinary hit strategy stops at 18, or at 17 during the corresponding event.

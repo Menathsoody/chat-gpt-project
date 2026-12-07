@@ -165,3 +165,74 @@ def test_duplicate_items_are_allowed_until_inventory_limit() -> None:
     game.pending_items = ["syringe", "dice"]
     choose_item(game, "syringe")
     assert game.human.inventory == ["syringe", "syringe"]
+
+
+def test_eliminated_human_cannot_start_another_round() -> None:
+    game = start_game(12345, opponent_count=3)
+    game.human.chips = 0
+    game.phase = "round_over"
+    assert next_round(game) is False
+    assert game.phase == "finished"
+
+
+def test_human_is_not_offered_items_after_elimination() -> None:
+    game = Game(
+        telegram_id=12345,
+        round_number=1,
+        players=[
+            Player("Вы", chips=1, cards=[Card("10", "♠"), Card("10", "♥"), Card("6", "♦")], is_human=True),
+            Player("Соперник 1", cards=[Card("10", "♦"), Card("10", "♣")]),
+            Player("Соперник 2", cards=[Card("9", "♦"), Card("9", "♣")]),
+        ],
+        deck=[],
+        turn_index=3,
+        phase="round_over",
+    )
+    resolve_round(game)
+    assert game.human.chips == 0
+    assert game.phase == "finished"
+    assert game.pending_items == []
+
+
+def test_ai_uses_syringe_on_its_own_turn() -> None:
+    from tg_system.blackjack_bot.domain import finish_round
+
+    game = Game(
+        telegram_id=12345,
+        round_number=1,
+        players=[
+            Player("Вы", cards=[Card("10", "♠"), Card("10", "♥")], is_human=True),
+            Player("Соперник 1", chips=3, cards=[Card("10", "♦"), Card("8", "♣")], inventory=["syringe"]),
+        ],
+        deck=[],
+        turn_index=1,
+        phase="playing",
+    )
+    finish_round(game)
+    assert game.players[1].chips == 5
+    assert "syringe" not in game.players[1].inventory
+
+
+def test_event_deal_marks_initial_bust_inactive(monkeypatch) -> None:
+    game = start_game(12345, opponent_count=1)
+    game.phase = "round_over"
+    game.round_number = 3
+    monkeypatch.setattr("tg_system.blackjack_bot.domain.random.choice", lambda _events: "target_17")
+    game.deck = [Card("2", "♠")] * 44 + [
+        Card("10", "♠"), Card("9", "♥"), Card("10", "♦"), Card("9", "♣")
+    ]
+    next_round(game)
+    assert game.event_name == "target_17"
+    assert game.human.busted and not game.human.active
+    assert game.players[1].busted and not game.players[1].active
+
+
+def test_old_game_payload_defaults_callback_revision_to_zero() -> None:
+    from dataclasses import asdict
+    import json
+    from tg_system.blackjack_bot.service import _decode
+
+    payload = asdict(start_game(12345, opponent_count=1))
+    payload.pop("revision")
+    restored = _decode(json.dumps(payload))
+    assert restored.revision == 0
