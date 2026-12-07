@@ -614,3 +614,46 @@ async def test_expire_due_checks_clock_after_waiting_for_sqlite_lock(database, m
         if transaction_open and first_transaction is not None:
             await first_transaction.__aexit__(None, None, None)
         await second.close()
+
+
+
+@pytest.mark.asyncio
+async def test_pending_delivery_survives_downtime_past_provisional_expiry(database):
+    """The 30-minute answer timer must not expire before Telegram delivery."""
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: 42, now=clock)
+    await AccessService(database).add_to_whitelist(97979, ("captcha",))
+    assert await service.register(97979)
+    clock.advance(hours=5)
+
+    challenge = await service.activate_due(97979)
+    assert challenge is not None
+    await service.defer_failed_delivery(
+        97979,
+        challenge_number=challenge[0],
+        task_expires_at=challenge[1],
+        retry_delay=timedelta(minutes=1),
+    )
+
+    # The process is offline long enough for the provisional expiry to pass.
+    clock.advance(hours=24)
+    assert await service.expire_due() == []
+    assert await service.due_user_ids() == [97979]
+
+    retried = await service.activate_due(97979)
+    assert retried == challenge
+    assert await service.set_task_message_id(
+        97979,
+        123456,
+        challenge_number=retried[0],
+        task_expires_at=retried[1],
+    )
+    state = await database.fetch_one(
+        """SELECT task_status, delivery_state, task_message_id, task_expires_at
+           FROM captcha_state WHERE telegram_id = ?""",
+        (97979,),
+    )
+    assert state["task_status"] == "active"
+    assert state["delivery_state"] == "delivered"
+    assert state["task_message_id"] == 123456
+    assert state["task_expires_at"] == (clock() + timedelta(minutes=30)).isoformat()
