@@ -206,7 +206,11 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
     (11, (
         """ALTER TABLE captcha_state ADD COLUMN task_delivered_at TEXT""",
         """UPDATE captcha_state
-           SET task_delivered_at = updated_at
+           SET task_delivered_at = updated_at,
+               task_expires_at = strftime(
+                   '%Y-%m-%dT%H:%M:%f+00:00',
+                   julianday(updated_at) + (30.0 / 1440.0)
+               )
            WHERE task_status = 'active' AND task_message_id IS NOT NULL""",
     )),
 )
