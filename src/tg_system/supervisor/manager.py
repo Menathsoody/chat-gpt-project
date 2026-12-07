@@ -14,7 +14,8 @@ from typing import Literal
 
 import psutil
 
-from tg_system.core.config import Settings\nfrom tg_system.core.database import Database
+from tg_system.core.config import Settings
+from tg_system.core.database import Database
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 from tg_system.supervisor.registry import ProcessDefinition
 
