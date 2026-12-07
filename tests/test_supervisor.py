@@ -11,7 +11,8 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
-from tg_system.core.config import Settings\nfrom tg_system.supervisor import __main__ as supervisor_main
+from tg_system.core.config import Settings
+from tg_system.supervisor import __main__ as supervisor_main
 from tg_system.supervisor.lock import (
     SupervisorAlreadyRunningError,
     SupervisorInstanceLock,
