@@ -16,7 +16,7 @@ from tg_system.core.bot_lock import BotInstanceLock
 from tg_system.core.database import Database
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 
-BOT_NAMES = ("companion", "anonymous", "captcha", "blackjack")
+BOT_NAMES = ("companion", "anonymous", "captcha")
 MAX_TELEGRAM_ID = 9_223_372_036_854_775_807
 SCORES_PAGE_SIZE = 50
 BLOCKS_PAGE_SIZE = 10
@@ -191,7 +191,7 @@ def build_router(
     async def enqueue_process(message: Message, command: CommandObject, action: str) -> None:
         name = (command.args or "").strip().lower()
         if name not in BOT_NAMES:
-            await message.answer("Укажи бота: blackjack, companion, anonymous или captcha.")
+            await message.answer("Укажи бота: companion, anonymous или captcha.")
             return
         command_id = await command_queue.enqueue(name, action)
         await message.answer(
@@ -297,7 +297,7 @@ def build_router(
         bot_name = None if target == "all" else target
         if bot_name is not None and bot_name not in BOT_NAMES:
             await message.answer(
-                "Неизвестный бот. Допустимо: all, blackjack, companion, anonymous, captcha."
+                "Неизвестный бот. Допустимо: all, companion, anonymous, captcha."
             )
             return
         reason = parts[2] if len(parts) > 2 else None
