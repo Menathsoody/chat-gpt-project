@@ -1,4 +1,4 @@
-"""Cross-bot anti-spam protection for user-facing bots."""
+"""Cross-bot anti-spam protection for Companion and Anonymous."""
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -7,7 +7,7 @@ from typing import Literal
 from tg_system.core.database import Database
 
 SpamStatus = Literal["allowed", "forbidden", "blocked", "newly_blocked"]
-PROTECTED_BOTS = frozenset({"companion", "anonymous", "blackjack"})
+PROTECTED_BOTS = frozenset({"companion", "anonymous"})
 SPAM_BLOCK_REASON = "Global anti-spam: 10 messages in 2 seconds"
 
 
@@ -17,7 +17,7 @@ def is_allowed_status(status: SpamStatus) -> bool:
 
 
 class SpamGuard:
-    """Apply one shared message-rate threshold to supported user-facing bots."""
+    """Apply one shared message-rate threshold to non-CAPTCHA user bots."""
 
     def __init__(
         self,
@@ -41,7 +41,7 @@ class SpamGuard:
         if isinstance(telegram_id, bool) or telegram_id <= 0:
             raise ValueError("telegram_id must be a positive integer")
         if bot_name not in PROTECTED_BOTS:
-            raise ValueError("Spam guard is not enabled for this bot")
+            raise ValueError("Spam guard is enabled only for Companion and Anonymous")
 
         async with self._database.transaction() as connection:
             # Read the clock only after acquiring SQLite's write lock so lock
@@ -55,12 +55,11 @@ class SpamGuard:
             expires_text = (now + self._block_duration).isoformat()
 
             protected_bot_names = tuple(sorted(PROTECTED_BOTS))
-            placeholders = ", ".join("?" for _ in protected_bot_names)
             cursor = await connection.execute(
-                f"""SELECT 1 FROM user_blocks
-                    WHERE telegram_id = ? AND bot_name IN ({placeholders})
-                      AND reason = ? AND (expires_at IS NULL OR expires_at > ?)
-                    LIMIT 1""",
+                """SELECT 1 FROM user_blocks
+                   WHERE telegram_id = ? AND bot_name IN (?, ?)
+                     AND reason = ? AND (expires_at IS NULL OR expires_at > ?)
+                   LIMIT 1""",
                 (telegram_id, *protected_bot_names, SPAM_BLOCK_REASON, now_text),
             )
             spam_blocked = await cursor.fetchone() is not None

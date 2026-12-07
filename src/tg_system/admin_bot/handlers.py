@@ -17,7 +17,7 @@ from tg_system.core.database import Database
 from tg_system.core.telegram_text import split_telegram_text
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 
-BOT_NAMES = ("companion", "anonymous", "captcha")
+BOT_NAMES = ("companion", "anonymous", "captcha", "blackjack")
 MAX_TELEGRAM_ID = 9_223_372_036_854_775_807
 SCORES_PAGE_SIZE = 50
 BLOCKS_PAGE_SIZE = 10
@@ -391,7 +391,7 @@ def build_router(
         bot_name = None if target == "all" else target
         if bot_name is not None and bot_name not in BOT_NAMES:
             await message.answer(
-                "Неизвестный бот. Допустимо: all, companion, anonymous, captcha."
+                "Неизвестный бот. Допустимо: all, companion, anonymous, captcha, blackjack."
             )
             return
         reason = parts[2] if len(parts) > 2 else None
@@ -484,7 +484,7 @@ def build_router(
     async def activity_log(message: Message, command: CommandObject) -> None:
         parts = (command.args or "").split()
         if len(parts) > 2:
-            await message.answer("Формат: /activity [companion|anonymous|captcha] [количество]")
+            await message.answer("Формат: /activity [companion|anonymous|captcha|blackjack] [количество]")
             return
         target = parts[0].lower() if parts else None
         limit = _parse_anonymous_log_limit(parts[1]) if len(parts) == 2 else 20

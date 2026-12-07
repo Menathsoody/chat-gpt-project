@@ -129,7 +129,7 @@ def _exclusive_process_locks(database_path: Path) -> Iterator[None]:
             ) from exc
         held.callback(supervisor_lock.release)
 
-        for bot_name in ("admin", "companion", "anonymous", "captcha"):
+        for bot_name in ("admin", "companion", "anonymous", "captcha", "blackjack"):
             bot_lock = BotInstanceLock(database_path, bot_name)
             if not bot_lock.try_acquire():
                 raise RuntimeError(

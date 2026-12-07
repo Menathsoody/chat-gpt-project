@@ -26,7 +26,7 @@ class Clock:
 
 
 @pytest.mark.asyncio
-async def test_ten_messages_across_bots_block_companion_and_anonymous_not_captcha(
+async def test_ten_messages_across_bots_block_companion_anonymous_and_blackjack_not_captcha(
     database,
     monkeypatch,
 ) -> None:
@@ -46,6 +46,7 @@ async def test_ten_messages_across_bots_block_companion_and_anonymous_not_captch
     assert await guard.check(10101, "anonymous") == "blocked"
     assert not await access.can_use(10101, "companion")
     assert not await access.can_use(10101, "anonymous")
+    assert not await access.can_use(10101, "blackjack")
     assert await access.can_use(10101, "captcha")
 
     blocks = await database.fetch_all(
@@ -53,7 +54,7 @@ async def test_ten_messages_across_bots_block_companion_and_anonymous_not_captch
            WHERE telegram_id = ? ORDER BY bot_name""",
         (10101,),
     )
-    assert [row["bot_name"] for row in blocks] == ["anonymous", "companion"]
+    assert [row["bot_name"] for row in blocks] == ["anonymous", "blackjack", "companion"]
     assert all(row["reason"] == SPAM_BLOCK_REASON for row in blocks)
     assert all(row["expires_at"] == (clock() + timedelta(minutes=30)).isoformat()
                for row in blocks)

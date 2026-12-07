@@ -39,7 +39,6 @@ class Settings(BaseSettings):
     companion_bot_token: str | None = None
     anonymous_bot_token: str | None = None
     captcha_bot_token: str | None = None
-    blackjack_bot_token: str | None = None
     database_path: Path = Path("data/tg_system.sqlite3")
     backup_directory: Path = Path("backups")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
@@ -76,7 +75,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "admin_bot_token", "companion_bot_token",
-        "anonymous_bot_token", "captcha_bot_token", "blackjack_bot_token", "companion_api_key", mode="before",
+        "anonymous_bot_token", "captcha_bot_token", "companion_api_key", mode="before",
     )
     @classmethod
     def normalize_optional_token(cls, value: object) -> object:

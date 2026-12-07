@@ -1,12 +1,12 @@
 # tg система
 
-Модульная экосистема независимых Telegram-приложений: Admin Bot, AI Companion, Anonymous Bot и CAPTCHA Challenge. Каждый бот запускается отдельным процессом; общая инфраструктура использует SQLite и Supervisor.
+Модульная экосистема независимых Telegram-приложений: Admin Bot, Blackjack, AI Companion, Anonymous Bot и CAPTCHA Challenge. Каждый бот запускается отдельным процессом; общая инфраструктура использует SQLite и Supervisor.
 
 Стек: Python 3.11+, aiogram 3, asyncio, SQLite. AI Companion может запускать локальный llama.cpp server отдельным процессом или подключаться к внешнему совместимому API.
 
 ## Текущее состояние
 
-Созданы общая конфигурация, логирование, SQLite-слой с миграциями, Process Supervisor, Admin Bot, CAPTCHA Challenge Bot, Anonymous Bot и базовая реализация AI Companion. **Blackjack Bot пока не реализован**: его доменная логика, Telegram-интерфейс и интеграция с Supervisor остаются отдельной незавершённой частью.
+Созданы общая конфигурация, логирование, SQLite-слой с миграциями, Process Supervisor, Admin Bot, CAPTCHA Challenge Bot, Anonymous Bot и базовая реализация AI Companion. **Blackjack Bot добавлен в базовой версии**: одиночная игра против 1 или 3 ИИ-соперников, сохранение партии, предметы и управление через Supervisor. Четыре события и их эффекты пока не реализованы и требуют уточнения.
 
 ## Установка
 
@@ -88,6 +88,12 @@ Process start/stop/restart commands are queued in SQLite and handled by Supervis
 
 The queue provides **at-least-once execution**, not exactly-once execution. Supervisor returns any command left in `processing` to `pending` at the start of each monitor cycle, recovering both after a Supervisor restart and after a temporary database failure while saving a result. If a process action succeeds but its result is not committed, that action may run again; `start` and `stop` converge safely, while a queued `restart` can cause an additional restart. Per-bot OS locks prevent two instances from polling Telegram simultaneously, but they do not make process actions exactly-once. A command marked `done` means Supervisor completed the requested lifecycle operation; it does not guarantee that the Telegram bot will remain healthy afterward.
 
+
+## Blackjack Bot
+
+Blackjack запускается отдельно и не использует whitelist. Добавь токен в `.env` как `TG_SYSTEM_BLACKJACK_BOT_TOKEN`. Запустить через Admin Bot: `/startbot blackjack`; остановить: `/stopbot blackjack`. Игрок начинает через `/newgame` (три ИИ-соперника по умолчанию) или `/newgame 1`; продолжить сохранённую игру — `/resume`. Игровое состояние сохраняется в SQLite.
+
+В текущей базовой версии реализованы карты, раунды, фишки, предметы и восстановление игры. Четыре раундовых события пока отключены: их полный набор и эффекты не были согласованы, поэтому они не подменены придуманными правилами.
 
 ## CAPTCHA Challenge Bot
 
