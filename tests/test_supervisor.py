@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
+from tg_system.core.config import Settings
 from tg_system.supervisor import __main__ as supervisor_main
 from tg_system.supervisor.lock import (
     SupervisorAlreadyRunningError,
@@ -20,10 +21,10 @@ from tg_system.supervisor.manager import ProcessManager, _terminate_tracked_desc
 from tg_system.supervisor.registry import ProcessDefinition, default_registry
 
 
-def test_default_registry_contains_only_supported_bots() -> None:
+def test_default_registry_contains_all_supported_bots() -> None:
     registry = default_registry()
 
-    assert set(registry) == {"companion", "anonymous", "captcha"}
+    assert set(registry) == {"companion", "anonymous", "captcha", "blackjack"}
     assert registry["companion"].module == "tg_system.ai_companion"
     assert all(definition.module.startswith("tg_system.") for definition in registry.values())
 
@@ -54,6 +55,7 @@ def test_child_environment_exposes_only_selected_bot_settings(database, monkeypa
         "TG_SYSTEM_COMPANION_API_KEY": "model-secret",
         "TG_SYSTEM_ANONYMOUS_BOT_TOKEN": "anonymous-secret",
         "TG_SYSTEM_CAPTCHA_BOT_TOKEN": "captcha-secret",
+        "TG_SYSTEM_BLACKJACK_BOT_TOKEN": "blackjack-secret",
         "TG_SYSTEM_ADMIN_BOT_TOKEN": "admin-secret",
         "TG_SYSTEM_OWNER_TELEGRAM_ID": "12345",
         "TG_SYSTEM_SUPERVISOR_STOP_TIMEOUT_SECONDS": "10",
@@ -79,6 +81,7 @@ def test_child_environment_exposes_only_selected_bot_settings(database, monkeypa
     assert float(environment["TG_SYSTEM_SUPERVISOR_CREATE_TIME"]) > 0
     assert "TG_SYSTEM_ANONYMOUS_BOT_TOKEN" not in environment
     assert "TG_SYSTEM_CAPTCHA_BOT_TOKEN" not in environment
+    assert "TG_SYSTEM_BLACKJACK_BOT_TOKEN" not in environment
     assert "TG_SYSTEM_ADMIN_BOT_TOKEN" not in environment
     assert "TG_SYSTEM_OWNER_TELEGRAM_ID" not in environment
     assert "TG_SYSTEM_SUPERVISOR_STOP_TIMEOUT_SECONDS" not in environment
@@ -109,7 +112,7 @@ async def test_close_stops_all_children_when_event_logging_fails(database, monke
 
     monkeypatch.setattr(database, "execute", fail_execute)
     manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
-    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: None)
+    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: asyncio.sleep(0))
 
     class FakeProcess:
         def __init__(self, pid):
@@ -161,7 +164,7 @@ async def test_start_survives_process_event_logging_failure(database, monkeypatc
     monkeypatch.setattr(database, "execute", fail_execute)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
     manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
-    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: None)
+    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: asyncio.sleep(0))
 
     started = await manager.start("captcha")
     assert started.state == "running"
@@ -266,7 +269,7 @@ async def test_stop_requested_during_restart_runs_after_restart(database, monkey
     manager = ProcessManager(
         database, default_registry(), project_root=Path.cwd(), stop_timeout=1
     )
-    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: None)
+    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: asyncio.sleep(0))
     wait_entered = asyncio.Event()
     release_wait = asyncio.Event()
 
@@ -331,7 +334,7 @@ async def test_cancelled_stop_kills_child_and_clears_manager_state(database, mon
     manager = ProcessManager(
         database, default_registry(), project_root=Path.cwd(), stop_timeout=10
     )
-    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: None)
+    monkeypatch.setattr(manager, "_capture_descendants", lambda _item: asyncio.sleep(0))
     entered_wait = asyncio.Event()
     never_finish = asyncio.Event()
 
@@ -434,9 +437,114 @@ async def test_capture_descendants_records_pid_and_creation_time(database, monke
         "tg_system.supervisor.manager.psutil.Process", lambda _pid: parent
     )
 
-    manager._capture_descendants(manager._items["companion"])
+    await manager._capture_descendants(manager._items["companion"])
 
     assert manager._items["companion"].descendants == {555: 123.5}
+    row = await database.fetch_one(
+        """SELECT pid, create_time FROM supervisor_child_processes
+           WHERE process_name = 'companion' AND pid = 555"""
+    )
+    assert row is not None
+    assert row["create_time"] == 123.5
+    assert manager._items["companion"].persisted_descendants == {555: 123.5}
+
+
+@pytest.mark.asyncio
+async def test_capture_descendants_retries_persistence_after_database_failure(
+    database, monkeypatch
+):
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+    child = type("Child", (), {"pid": 557, "create_time": lambda self: 123.75})()
+    parent = type("Parent", (), {"children": lambda self, recursive: [child]})()
+
+    class RunningProcess:
+        pid = 445
+        returncode = None
+
+    manager._items["companion"].process = RunningProcess()
+    monkeypatch.setattr(
+        "tg_system.supervisor.manager.psutil.Process", lambda _pid: parent
+    )
+    original_execute = database.execute
+    calls = 0
+
+    async def flaky_execute(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("temporary database failure")
+        return await original_execute(*args, **kwargs)
+
+    monkeypatch.setattr(database, "execute", flaky_execute)
+
+    await manager._capture_descendants(manager._items["companion"])
+    assert manager._items["companion"].descendants == {557: 123.75}
+    assert manager._items["companion"].persisted_descendants == {}
+
+    await manager._capture_descendants(manager._items["companion"])
+
+    row = await database.fetch_one(
+        """SELECT create_time FROM supervisor_child_processes
+           WHERE process_name = 'companion' AND pid = 557"""
+    )
+    assert row is not None
+    assert row["create_time"] == 123.75
+    assert manager._items["companion"].persisted_descendants == {557: 123.75}
+
+
+@pytest.mark.asyncio
+async def test_recover_orphans_terminates_persisted_processes_before_startup(
+    database, monkeypatch
+):
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+    await database.execute(
+        """INSERT INTO supervisor_child_processes
+           (process_name, pid, create_time, updated_at)
+           VALUES (?, ?, ?, ?)""",
+        ("companion", 555, 123.5, "2026-12-07T12:00:00+00:00"),
+    )
+    observed = {}
+
+    def terminate(descendants):
+        observed.update(descendants)
+        return True
+
+    monkeypatch.setattr(
+        "tg_system.supervisor.manager._terminate_tracked_descendants", terminate
+    )
+
+    await manager.recover_orphans()
+
+    assert observed == {555: 123.5}
+    rows = await database.fetch_all("SELECT * FROM supervisor_child_processes")
+    assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_recover_orphans_fails_closed_when_process_cleanup_is_unverified(
+    database, monkeypatch
+):
+    manager = ProcessManager(database, default_registry(), project_root=Path.cwd())
+    await database.execute(
+        """INSERT INTO supervisor_child_processes
+           (process_name, pid, create_time, updated_at)
+           VALUES (?, ?, ?, ?)""",
+        ("companion", 556, 124.5, "2026-12-07T12:00:00+00:00"),
+    )
+    monkeypatch.setattr(
+        "tg_system.supervisor.manager._terminate_tracked_descendants",
+        lambda _descendants: False,
+    )
+
+    with pytest.raises(RuntimeError, match="Could not safely recover"):
+        await manager.recover_orphans()
+
+    row = await database.fetch_one(
+        """SELECT pid FROM supervisor_child_processes
+           WHERE process_name = 'companion'"""
+    )
+    assert row is not None
+    assert row["pid"] == 556
 
 
 @pytest.mark.asyncio
@@ -727,3 +835,50 @@ async def test_stop_reports_terminate_permission_error_and_keeps_process(
     assert stopped.pid is None
     assert manager._items["captcha"].process is None
     await manager.close()
+
+
+def test_child_environment_includes_selected_settings_loaded_from_dotenv(
+    database, monkeypatch
+):
+    for key in (
+        "TG_SYSTEM_DATABASE_PATH",
+        "TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS",
+        "TG_SYSTEM_LOG_LEVEL",
+        "TG_SYSTEM_ANONYMOUS_BOT_TOKEN",
+        "TG_SYSTEM_COMPANION_BOT_TOKEN",
+        "TG_SYSTEM_COMPANION_API_KEY",
+        "TG_SYSTEM_ADMIN_BOT_TOKEN",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    settings = Settings(
+        _env_file=None,
+        database_path=Path("/dotenv/data.sqlite3"),
+        sqlite_busy_timeout_ms=7000,
+        log_level="DEBUG",
+        anonymous_bot_token="anonymous-from-dotenv",
+        companion_bot_token="companion-from-dotenv",
+        companion_api_key="companion-model-key",
+        admin_bot_token="admin-secret-not-for-workers",
+    )
+    manager = ProcessManager(database, default_registry(), settings=settings)
+
+    anonymous = manager._child_environment(
+        default_registry()["anonymous"], manager._settings_environment
+    )
+    companion = manager._child_environment(
+        default_registry()["companion"], manager._settings_environment
+    )
+
+    assert Path(anonymous["TG_SYSTEM_DATABASE_PATH"]) == Path("/dotenv/data.sqlite3")
+    assert anonymous["TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS"] == "7000"
+    assert anonymous["TG_SYSTEM_LOG_LEVEL"] == "DEBUG"
+    assert anonymous["TG_SYSTEM_ANONYMOUS_BOT_TOKEN"] == "anonymous-from-dotenv"
+    assert "TG_SYSTEM_COMPANION_BOT_TOKEN" not in anonymous
+    assert "TG_SYSTEM_COMPANION_API_KEY" not in anonymous
+    assert "TG_SYSTEM_ADMIN_BOT_TOKEN" not in anonymous
+    assert companion["TG_SYSTEM_COMPANION_BOT_TOKEN"] == "companion-from-dotenv"
+    assert companion["TG_SYSTEM_COMPANION_API_KEY"] == "companion-model-key"
+    assert "TG_SYSTEM_ANONYMOUS_BOT_TOKEN" not in companion
+    assert "TG_SYSTEM_ADMIN_BOT_TOKEN" not in companion
+    assert anonymous["TG_SYSTEM_DISABLE_DOTENV"] == "1"

@@ -17,7 +17,7 @@ from tg_system.core.database import Database
 from tg_system.core.telegram_text import split_telegram_text
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 
-BOT_NAMES = ("companion", "anonymous", "captcha")
+BOT_NAMES = ("companion", "anonymous", "captcha", "blackjack")
 MAX_TELEGRAM_ID = 9_223_372_036_854_775_807
 SCORES_PAGE_SIZE = 50
 BLOCKS_PAGE_SIZE = 10
@@ -68,6 +68,93 @@ async def _load_scores_page(
     ]
 
 
+async def _load_anonymous_logs(database: Database, limit: int) -> list[dict[str, int | str]]:
+    """Load recent owner-only messages with durable delivery-state totals."""
+    if not 1 <= limit <= 100:
+        raise ValueError("Anonymous log limit must be between 1 and 100")
+    rows = await database.fetch_all(
+        """SELECT m.id, m.author_telegram_id, m.text, m.created_at,
+                  m.reply_to_message_id,
+                  COUNT(o.recipient_telegram_id) AS recipient_count,
+                  SUM(CASE WHEN o.status = 'sent' THEN 1 ELSE 0 END) AS sent_count,
+                  SUM(CASE WHEN o.status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
+                  SUM(CASE WHEN o.status = 'uncertain' THEN 1 ELSE 0 END) AS uncertain_count,
+                  SUM(CASE WHEN o.status = 'failed' THEN 1 ELSE 0 END) AS failed_count
+           FROM anonymous_messages AS m
+           LEFT JOIN anonymous_delivery_outbox AS o ON o.message_id = m.id
+           GROUP BY m.id
+           ORDER BY m.id DESC LIMIT ?""",
+        (limit,),
+    )
+    return [
+        {
+            "id": int(row["id"]),
+            "author_telegram_id": int(row["author_telegram_id"]),
+            "text": str(row["text"]),
+            "created_at": str(row["created_at"]),
+            "reply_to_message_id": (
+                int(row["reply_to_message_id"])
+                if row["reply_to_message_id"] is not None else 0
+            ),
+            "recipient_count": int(row["recipient_count"] or 0),
+            "sent_count": int(row["sent_count"] or 0),
+            "pending_count": int(row["pending_count"] or 0),
+            "uncertain_count": int(row["uncertain_count"] or 0),
+            "failed_count": int(row["failed_count"] or 0),
+        }
+        for row in rows
+    ]
+
+
+async def _load_activity_page(
+    database: Database, bot_name: str | None, limit: int
+) -> list[dict[str, int | str | None]]:
+    """Load bounded per-user activity sessions for the owner-only monitor."""
+    if bot_name is not None and bot_name not in BOT_NAMES:
+        raise ValueError("Unknown activity bot")
+    if not 1 <= limit <= 100:
+        raise ValueError("Activity limit must be between 1 and 100")
+    if bot_name is None:
+        rows = await database.fetch_all(
+            """SELECT telegram_id, bot_name, started_at, ended_at,
+                      CAST(MAX(0, (julianday(COALESCE(ended_at, last_seen_at, started_at))
+                                   - julianday(started_at)) * 86400) AS INTEGER)
+                          AS duration_seconds
+               FROM bot_activity ORDER BY started_at DESC, id DESC LIMIT ?""",
+            (limit,),
+        )
+    else:
+        rows = await database.fetch_all(
+            """SELECT telegram_id, bot_name, started_at, ended_at,
+                      CAST(MAX(0, (julianday(COALESCE(ended_at, last_seen_at, started_at))
+                                   - julianday(started_at)) * 86400) AS INTEGER)
+                          AS duration_seconds
+               FROM bot_activity WHERE bot_name = ?
+               ORDER BY started_at DESC, id DESC LIMIT ?""",
+            (bot_name, limit),
+        )
+    return [
+        {
+            "telegram_id": int(row["telegram_id"]),
+            "bot_name": str(row["bot_name"]),
+            "started_at": str(row["started_at"]),
+            "ended_at": str(row["ended_at"]) if row["ended_at"] is not None else None,
+            "duration_seconds": int(row["duration_seconds"] or 0),
+        }
+        for row in rows
+    ]
+
+
+def _format_duration(seconds: int) -> str:
+    hours, remainder = divmod(max(0, seconds), 3600)
+    minutes, seconds = divmod(remainder, 60)
+    if hours:
+        return f"{hours} ч {minutes} мин"
+    if minutes:
+        return f"{minutes} мин {seconds} сек"
+    return f"{seconds} сек"
+
+
 def _owner_only(owner_id: int):
     async def check(message: Message) -> bool:
         return (
@@ -78,13 +165,15 @@ def _owner_only(owner_id: int):
     return check
 
 
-def _bot_instance_is_active(database_path: Path, bot_name: str) -> bool:
-    """Check the OS lock rather than trusting a possibly stale event-log entry."""
+def _bot_instance_status(
+    database_path: Path, bot_name: str
+) -> tuple[bool, tuple[int, float] | None]:
+    """Return live lock state and its owner metadata, if readable."""
     lock = BotInstanceLock(database_path, bot_name)
     if not lock.try_acquire():
-        return True
+        return True, lock.read_owner_metadata()
     lock.release()
-    return False
+    return False, None
 
 
 async def process_status_lines(database: Database) -> list[str]:
@@ -98,18 +187,33 @@ async def process_status_lines(database: Database) -> list[str]:
          ORDER BY id DESC LIMIT 1) AS started_at,
         (SELECT occurred_at FROM process_events
          WHERE process_name = ? AND event_type = 'crashed'
-         ORDER BY id DESC LIMIT 1) AS crashed_at"""
+         ORDER BY id DESC LIMIT 1) AS crashed_at,
+        (SELECT pid FROM process_events
+         WHERE process_name = ? AND event_type IN ('started', 'restarted')
+         ORDER BY id DESC LIMIT 1) AS last_started_pid"""
     for name in BOT_NAMES:
-        row = await database.fetch_one(query, (name, name, name))
+        row = await database.fetch_one(query, (name, name, name, name))
         try:
-            active = await asyncio.to_thread(
-                _bot_instance_is_active, database.path, name
+            active, owner = await asyncio.to_thread(
+                _bot_instance_status, database.path, name
             )
         except OSError:
             active = None
+            owner = None
 
+        pid = None
         if active is True:
             state = "работает (блокировка активна)"
+            pid = (
+                owner[0]
+                if owner is not None
+                else (
+                    row["last_started_pid"]
+                    if row is not None
+                    and row["latest_event"] in {"started", "restarted"}
+                    else None
+                )
+            )
         elif active is None:
             state = "не удалось проверить; состояние неизвестно"
         elif row is None or row["latest_event"] is None:
@@ -124,9 +228,13 @@ async def process_status_lines(database: Database) -> list[str]:
                 state = "последнее событие — авария; восстановление проверяет Supervisor"
 
         started_at = row["started_at"] if row is not None else None
+        if active is True and owner is not None:
+            started_at = datetime.fromtimestamp(owner[1], UTC).isoformat(
+                timespec="seconds"
+            )
         crashed_at = row["crashed_at"] if row is not None else None
         lines.append(
-            f"• {name}: {state}; PID: —; "
+            f"• {name}: {state}; PID: {pid if pid is not None else '—'}; "
             f"запуск: {started_at or '—'}; "
             f"последняя авария: {crashed_at or 'не было'}"
         )
@@ -168,7 +276,8 @@ def build_router(
             "/blocks <telegram_id> [страница] — список блокировок\n"
             "/scores — таблица баллов CAPTCHA\n"
             "/anonymous_logs [количество] — журнал анонимных сообщений\n"
-            "/stats [bot] — статистика активности\n"
+            "/stats [bot] — общая статистика активности\n"
+            "/activity [bot] [количество] — кто, когда и сколько пользовался ботами\n"
             "/backup — создать резервную копию\n"
             "/pc — доступные показатели компьютера\n"
         )
@@ -282,7 +391,7 @@ def build_router(
         bot_name = None if target == "all" else target
         if bot_name is not None and bot_name not in BOT_NAMES:
             await message.answer(
-                "Неизвестный бот. Допустимо: all, companion, anonymous, captcha."
+                "Неизвестный бот. Допустимо: all, companion, anonymous, captcha, blackjack."
             )
             return
         reason = parts[2] if len(parts) > 2 else None
@@ -371,6 +480,35 @@ def build_router(
         )
         await message.answer("\n".join(lines))
 
+    @router.message(Command("activity"), owner_filter)
+    async def activity_log(message: Message, command: CommandObject) -> None:
+        parts = (command.args or "").split()
+        if len(parts) > 2:
+            await message.answer("Формат: /activity [companion|anonymous|captcha|blackjack] [количество]")
+            return
+        target = parts[0].lower() if parts else None
+        limit = _parse_anonymous_log_limit(parts[1]) if len(parts) == 2 else 20
+        if target is not None and target not in BOT_NAMES:
+            await message.answer("Формат: /activity [companion|anonymous|captcha] [количество]")
+            return
+        if limit is None:
+            await message.answer("Количество должно быть от 1 до 100.")
+            return
+        rows = await _load_activity_page(database, target, limit)
+        if not rows:
+            await message.answer("Записей активности пока нет.")
+            return
+        lines = ["История активности (время хранится в UTC):"]
+        for row in rows:
+            state = "сессия открыта" if row["ended_at"] is None else "завершена"
+            lines.append(
+                f"ID: {row['telegram_id']} | бот: {row['bot_name']} | "
+                f"начало: {row['started_at']} | {state} | "
+                f"длительность: {_format_duration(int(row['duration_seconds']))}"
+            )
+        for chunk in split_telegram_text("\n".join(lines), limit=3500):
+            await message.answer(chunk)
+
     @router.message(Command("anonymous_logs"), owner_filter)
     async def anonymous_logs(message: Message, command: CommandObject) -> None:
         raw_limit = (command.args or "20").strip()
@@ -378,11 +516,7 @@ def build_router(
         if limit is None:
             await message.answer("Формат: /anonymous_logs [количество от 1 до 100]")
             return
-        rows = await database.fetch_all(
-            """SELECT id, author_telegram_id, text, created_at, reply_to_message_id
-               FROM anonymous_messages ORDER BY id DESC LIMIT ?""",
-            (limit,),
-        )
+        rows = await _load_anonymous_logs(database, limit)
         if not rows:
             await message.answer("Анонимных сообщений пока нет.")
             return
@@ -393,7 +527,11 @@ def build_router(
             report.append(
                 f"#{row['id']} | автор: {row['author_telegram_id']} | {row['created_at']}\n"
                 f"{str(row['text'])[:3000]}\n"
-                f"Ответ на внутреннее сообщение: {row['reply_to_message_id'] or 'нет'}"
+                f"Ответ на внутреннее сообщение: {row['reply_to_message_id'] or 'нет'}\n"
+                f"Доставка: отправлено {row['sent_count']}/{row['recipient_count']}; "
+                f"ожидает {row['pending_count']}; "
+                f"неопределённо {row['uncertain_count']}; "
+                f"ошибок {row['failed_count']}"
             )
         for chunk in split_telegram_text("\n\n".join(report), limit=3500):
             await message.answer(chunk)

@@ -3,10 +3,11 @@
 import asyncio
 
 import pytest
-from aiogram.exceptions import TelegramRetryAfter
+from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 from aiogram.methods import SendMessage
 
 from tg_system.anonymous_bot.handlers import (
+    _deliver_to_recipient,
     _deliver_to_recipient_cancellation_safe,
     _record_delivery_with_retry,
     _send_message_with_rate_limit_retry,
@@ -18,6 +19,22 @@ class FlakyAnonymousService:
     def __init__(self, failures: int) -> None:
         self.failures = failures
         self.calls: list[tuple[int, int, int]] = []
+        self.uncertain: list[tuple[int, int, str, int | None]] = []
+        self.failed: list[tuple[int, int, str]] = []
+
+    async def mark_delivery_sending(self, message_id: int, recipient_id: int) -> bool:
+        return True
+
+    async def mark_delivery_uncertain(
+        self, message_id: int, recipient_id: int, error: str,
+        *, telegram_message_id: int | None = None
+    ) -> None:
+        self.uncertain.append((message_id, recipient_id, error, telegram_message_id))
+
+    async def mark_delivery_failed(
+        self, message_id: int, recipient_id: int, error: str
+    ) -> None:
+        self.failed.append((message_id, recipient_id, error))
 
     async def record_delivery(
         self, message_id: int, recipient_id: int, telegram_message_id: int
@@ -201,3 +218,85 @@ async def test_anonymous_per_chat_wait_does_not_block_other_chats() -> None:
     with pytest.raises(asyncio.CancelledError):
         await same_chat
     assert elapsed < 0.1
+
+
+@pytest.mark.asyncio
+async def test_delivery_marks_network_failure_uncertain_without_retry():
+    service = FlakyAnonymousService(failures=0)
+
+    class AmbiguousBot:
+        calls = 0
+
+        async def send_message(self, *_args, **_kwargs):
+            self.calls += 1
+            raise RuntimeError("connection dropped after request write")
+
+    bot = AmbiguousBot()
+    delivered, mapping_failed = await _deliver_to_recipient(
+        bot, service, 41, 42, "hello", None, _SendPacer(0, 0)
+    )
+
+    assert not delivered
+    assert not mapping_failed
+    assert bot.calls == 1
+    assert len(service.uncertain) == 1
+    assert service.uncertain[0][0:2] == (41, 42)
+
+
+@pytest.mark.asyncio
+async def test_delivery_saves_known_message_id_as_uncertain_if_mapping_retries_fail(
+    monkeypatch,
+):
+    service = FlakyAnonymousService(failures=3)
+
+    async def no_wait(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr("tg_system.anonymous_bot.handlers.asyncio.sleep", no_wait)
+
+    class SuccessfulBot:
+        async def send_message(self, *_args, **_kwargs):
+            return type("SentMessage", (), {"message_id": 4321})()
+
+    delivered, mapping_failed = await _deliver_to_recipient(
+        SuccessfulBot(), service, 51, 52, "hello", None, _SendPacer(0, 0)
+    )
+
+    assert delivered
+    assert mapping_failed
+    assert service.uncertain[0][0:2] == (51, 52)
+    assert service.uncertain[0][3] == 4321
+
+
+@pytest.mark.asyncio
+async def test_definitive_telegram_rejection_is_marked_failed_not_uncertain():
+    service = FlakyAnonymousService(failures=0)
+    method = SendMessage(chat_id=42, text="hello")
+    error = TelegramForbiddenError(method=method, message="bot was blocked by the user")
+
+    class ForbiddenBot:
+        async def send_message(self, *_args, **_kwargs):
+            raise error
+
+    delivered, mapping_failed = await _deliver_to_recipient(
+        ForbiddenBot(), service, 61, 42, "hello", None, _SendPacer(0, 0)
+    )
+
+    assert not delivered
+    assert not mapping_failed
+    assert len(service.failed) == 1
+    assert service.failed[0][0:2] == (61, 42)
+    assert service.uncertain == []
+
+
+@pytest.mark.asyncio
+async def test_anonymous_send_pacer_prunes_expired_chat_metadata() -> None:
+    pacer = _SendPacer(interval_seconds=0, per_chat_interval_seconds=10)
+    now = asyncio.get_running_loop().time()
+    pacer._next_chat_send_at = {chat_id: now - 1 for chat_id in range(300)}
+    pacer._calls = 255
+
+    await pacer.wait_turn(99999)
+
+    assert len(pacer._next_chat_send_at) == 1
+    assert 99999 in pacer._next_chat_send_at

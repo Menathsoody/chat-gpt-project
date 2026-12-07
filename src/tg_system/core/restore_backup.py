@@ -129,7 +129,7 @@ def _exclusive_process_locks(database_path: Path) -> Iterator[None]:
             ) from exc
         held.callback(supervisor_lock.release)
 
-        for bot_name in ("admin", "companion", "anonymous", "captcha"):
+        for bot_name in ("admin", "companion", "anonymous", "captcha", "blackjack"):
             bot_lock = BotInstanceLock(database_path, bot_name)
             if not bot_lock.try_acquire():
                 raise RuntimeError(
@@ -167,7 +167,10 @@ def restore_database(backup_path: Path, database_path: Path) -> Path | None:
     connection in another process cannot be safely redirected by replacing a file.
     """
     backup_path = backup_path.expanduser().resolve(strict=True)
-    database_path = database_path.expanduser().resolve()
+    database_path = database_path.expanduser()
+    if database_path.is_symlink():
+        raise ValueError("Database destination must not be a symlink")
+    database_path = database_path.resolve()
     if not backup_path.is_file():
         raise ValueError("Backup path must point to a regular file")
     if backup_path == database_path:

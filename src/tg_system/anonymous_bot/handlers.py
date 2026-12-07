@@ -4,14 +4,14 @@ import asyncio
 import logging
 
 from aiogram import Bot, Router
-from aiogram.exceptions import TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.filters import CommandStart
 from aiogram.types import Message
 
 from tg_system.anonymous_bot.service import AnonymousService
 from tg_system.core.activity import ActivityTracker
 from tg_system.core.database import Database
-from tg_system.core.spam_guard import SpamGuard
+from tg_system.core.spam_guard import SpamGuard, is_allowed_status
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,7 @@ class _SendPacer:
         self._lock = asyncio.Lock()
         self._next_send_at = 0.0
         self._next_chat_send_at: dict[int, float] = {}
+        self._calls = 0
 
     async def wait_turn(self, chat_id: int | None = None) -> None:
         loop = asyncio.get_running_loop()
@@ -49,6 +50,13 @@ class _SendPacer:
                         self._next_chat_send_at[chat_id] = (
                             now + self._per_chat_interval
                         )
+                    self._calls += 1
+                    if self._calls % 256 == 0:
+                        self._next_chat_send_at = {
+                            key: deadline
+                            for key, deadline in self._next_chat_send_at.items()
+                            if deadline > now
+                        }
                     return
             # Do not hold the global lock while one chat is waiting for its own limit.
             await asyncio.sleep(delay)
@@ -127,22 +135,111 @@ async def _deliver_to_recipient(
     reply_to_message_id: int | None,
     pacer: _SendPacer,
 ) -> tuple[bool, bool]:
-    """Send one copy and persist its reply mapping before reporting completion."""
+    """Send one copy only after durably claiming its outbox job."""
+    if not await service.mark_delivery_sending(message_id, recipient_id):
+        return False, False
+
     try:
         sent = await _send_message_with_rate_limit_retry(
             bot, recipient_id, text, reply_to_message_id, pacer
         )
-    except Exception:
+    except (TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter) as exc:
+        try:
+            await service.mark_delivery_failed(
+                message_id, recipient_id, f"{type(exc).__name__}: {exc}"
+            )
+        except Exception:
+            logger.exception(
+                "Could not persist definitive Anonymous delivery failure: "
+                "internal_message_id=%s recipient_id=%s",
+                message_id,
+                recipient_id,
+            )
+        logger.warning(
+            "Telegram definitively rejected Anonymous delivery: "
+            "internal_message_id=%s recipient_id=%s error=%s",
+            message_id,
+            recipient_id,
+            type(exc).__name__,
+        )
+        return False, False
+    except Exception as exc:
+        try:
+            await service.mark_delivery_uncertain(
+                message_id, recipient_id, f"{type(exc).__name__}: {exc}"
+            )
+        except Exception:
+            logger.exception(
+                "Could not persist uncertain Anonymous delivery state: "
+                "internal_message_id=%s recipient_id=%s",
+                message_id,
+                recipient_id,
+            )
         logger.exception(
-            "Anonymous Telegram delivery failed: internal_message_id=%s recipient_id=%s",
+            "Anonymous Telegram delivery outcome is uncertain: "
+            "internal_message_id=%s recipient_id=%s",
             message_id,
             recipient_id,
         )
         return False, False
+
     saved = await _record_delivery_with_retry(
         service, message_id, recipient_id, sent.message_id
     )
+    if not saved:
+        try:
+            await service.mark_delivery_uncertain(
+                message_id,
+                recipient_id,
+                "Telegram accepted the message but its delivery mapping could not be saved",
+                telegram_message_id=sent.message_id,
+            )
+        except Exception:
+            logger.exception(
+                "Could not persist known Telegram message ID for uncertain delivery: "
+                "internal_message_id=%s recipient_id=%s",
+                message_id,
+                recipient_id,
+            )
     return True, not saved
+
+
+async def recover_pending_deliveries(
+    bot: Bot, service: AnonymousService, pacer: _SendPacer | None = None
+) -> dict[str, int]:
+    """Recover known mappings and resume only jobs never started on Telegram."""
+    send_pacer = pacer or _SendPacer()
+    interrupted = await service.recover_interrupted_deliveries()
+    mapped = await service.recover_known_deliveries()
+    pending = await service.pending_deliveries()
+    delivered = 0
+    uncertain = 0
+    for job in pending:
+        was_delivered, mapping_not_saved = (
+            await _deliver_to_recipient_cancellation_safe(
+                bot,
+                service,
+                int(job["message_id"]),
+                int(job["recipient_telegram_id"]),
+                str(job["text"]),
+                (
+                    int(job["reply_to_message_id"])
+                    if job["reply_to_message_id"] is not None else None
+                ),
+                send_pacer,
+            )
+        )
+        if was_delivered and not mapping_not_saved:
+            delivered += 1
+        else:
+            uncertain += 1
+    return {
+        "interrupted_marked_uncertain": interrupted,
+        "known_mappings_recovered": mapped,
+        "pending_jobs_found": len(pending),
+        "pending_deliveries_completed": delivered,
+        "pending_deliveries_unresolved": uncertain,
+    }
 
 
 async def _deliver_to_recipient_cancellation_safe(
@@ -198,7 +295,7 @@ def build_router(
                 "заблокирован на 30 минут."
             )
             return False
-        return status != "blocked"
+        return is_allowed_status(status)
 
     @router.message(CommandStart())
     async def start(message: Message) -> None:

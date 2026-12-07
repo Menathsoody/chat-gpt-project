@@ -99,7 +99,7 @@ def test_restore_rejects_incomplete_schema_even_when_version_claims_latest(tmp_p
         )
         connection.executemany(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-            [(version, "2026-01-01T00:00:00Z") for version in range(1, 9)],
+            [(version, "2026-01-01T00:00:00Z") for version in range(1, 14)],
         )
         connection.execute("CREATE TABLE users (telegram_id INTEGER PRIMARY KEY)")
         connection.execute("INSERT INTO users (telegram_id) VALUES (111)")
@@ -204,3 +204,21 @@ def test_restore_refuses_while_admin_bot_holds_its_lock(tmp_path) -> None:
 
     with sqlite3.connect(database) as current:
         assert current.execute("SELECT telegram_id FROM users").fetchone()[0] == 222
+
+
+def test_restore_rejects_symlinked_database_destination(tmp_path) -> None:
+    backup = tmp_path / "backup.sqlite3"
+    database = tmp_path / "live.sqlite3"
+    symlink = tmp_path / "database-link.sqlite3"
+    _create_valid_database(backup, user_id=111)
+    _create_valid_database(database, user_id=222)
+    try:
+        symlink.symlink_to(database)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation is not permitted on this platform")
+
+    with pytest.raises(ValueError, match="must not be a symlink"):
+        restore_database(backup, symlink)
+
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT telegram_id FROM users").fetchone()[0] == 222

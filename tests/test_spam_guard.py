@@ -7,7 +7,11 @@ import pytest
 
 from tg_system.core.access import AccessService
 from tg_system.core.database import Database
-from tg_system.core.spam_guard import SPAM_BLOCK_REASON, SpamGuard
+from tg_system.core.spam_guard import (
+    SPAM_BLOCK_REASON,
+    SpamGuard,
+    is_allowed_status,
+)
 
 
 class Clock:
@@ -22,7 +26,7 @@ class Clock:
 
 
 @pytest.mark.asyncio
-async def test_ten_messages_across_bots_block_companion_and_anonymous_not_captcha(
+async def test_ten_messages_across_bots_block_companion_anonymous_and_blackjack_not_captcha(
     database,
     monkeypatch,
 ) -> None:
@@ -42,6 +46,7 @@ async def test_ten_messages_across_bots_block_companion_and_anonymous_not_captch
     assert await guard.check(10101, "anonymous") == "blocked"
     assert not await access.can_use(10101, "companion")
     assert not await access.can_use(10101, "anonymous")
+    assert not await access.can_use(10101, "blackjack")
     assert await access.can_use(10101, "captcha")
 
     blocks = await database.fetch_all(
@@ -49,7 +54,7 @@ async def test_ten_messages_across_bots_block_companion_and_anonymous_not_captch
            WHERE telegram_id = ? ORDER BY bot_name""",
         (10101,),
     )
-    assert [row["bot_name"] for row in blocks] == ["anonymous", "companion"]
+    assert [row["bot_name"] for row in blocks] == ["anonymous", "blackjack", "companion"]
     assert all(row["reason"] == SPAM_BLOCK_REASON for row in blocks)
     assert all(row["expires_at"] == (clock() + timedelta(minutes=30)).isoformat()
                for row in blocks)
@@ -152,3 +157,30 @@ async def test_future_dated_events_do_not_trigger_spam_block(database) -> None:
     guard = SpamGuard(database, now=clock, message_limit=2)
 
     assert await guard.check(70707, "companion") == "allowed"
+
+
+@pytest.mark.parametrize(
+    ("status", "allowed"),
+    [
+        ("allowed", True),
+        ("forbidden", False),
+        ("blocked", False),
+        ("newly_blocked", False),
+    ],
+)
+def test_only_explicitly_allowed_spam_status_passes_to_handlers(status, allowed):
+    assert is_allowed_status(status) is allowed
+
+
+@pytest.mark.asyncio
+async def test_shared_spam_block_survives_clearing_only_one_bot(database):
+    access = AccessService(database)
+    guard = SpamGuard(database)
+    await access.add_to_whitelist(80808, ("anonymous",))
+
+    for _ in range(9):
+        assert await guard.check(80808, "anonymous") == "allowed"
+    assert await guard.check(80808, "anonymous") == "newly_blocked"
+
+    assert await access.clear_blocks(80808, "anonymous") == 1
+    assert await guard.check(80808, "anonymous") == "blocked"

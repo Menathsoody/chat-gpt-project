@@ -50,8 +50,9 @@ class CaptchaService:
                WHERE (
                    (s.task_status = 'waiting' AND s.next_task_at <= ?)
                    OR
-                   (s.task_status = 'active' AND s.task_message_id IS NULL
-                    AND s.task_expires_at > ? AND s.next_task_at <= ?)
+                   (s.task_status = 'active' AND s.delivery_state = 'pending'
+                    AND s.task_message_id IS NULL AND s.next_task_at <= ?
+                    AND s.task_expires_at > ?)
                )
                  AND NOT EXISTS (
                    SELECT 1 FROM user_blocks AS b
@@ -66,17 +67,18 @@ class CaptchaService:
 
     async def activate_due(self, telegram_id: int) -> tuple[int, str] | None:
         """Atomically activate one due challenge; return number and expiry."""
-        now = self._now()
-        now_text = self._iso(now)
         async with self._database.transaction() as connection:
+            now = self._now()
+            now_text = self._iso(now)
             cursor = await connection.execute(
                 """SELECT s.challenge_number, s.task_expires_at
                    FROM captcha_state AS s
                    JOIN whitelist_entries AS w
                      ON w.telegram_id = s.telegram_id AND w.bot_name = 'captcha'
                    WHERE s.telegram_id = ? AND s.task_status = 'active'
-                     AND s.task_message_id IS NULL AND s.task_expires_at > ?
-                     AND s.next_task_at <= ?
+                     AND s.delivery_state = 'pending'
+                     AND s.task_message_id IS NULL AND s.next_task_at <= ?
+                     AND s.task_expires_at > ?
                      AND NOT EXISTS (
                        SELECT 1 FROM user_blocks AS b
                        WHERE b.telegram_id = s.telegram_id
@@ -88,17 +90,33 @@ class CaptchaService:
             pending = await cursor.fetchone()
             await cursor.close()
             if pending is not None:
-                return (
-                    int(pending["challenge_number"]),
-                    str(pending["task_expires_at"]),
+                cursor = await connection.execute(
+                    """UPDATE captcha_state SET delivery_state = 'sending', updated_at = ?
+                       WHERE telegram_id = ? AND task_status = 'active'
+                         AND delivery_state = 'pending' AND task_message_id IS NULL
+                         AND challenge_number = ? AND task_expires_at = ?""",
+                    (
+                        now_text, telegram_id, int(pending["challenge_number"]),
+                        str(pending["task_expires_at"]),
+                    ),
                 )
+                claimed = cursor.rowcount == 1
+                await cursor.close()
+                if claimed:
+                    return (
+                        int(pending["challenge_number"]),
+                        str(pending["task_expires_at"]),
+                    )
+                return None
 
             expires = now + timedelta(minutes=30)
             number = self._randint(0, 99)
             cursor = await connection.execute(
                 """UPDATE captcha_state
                    SET task_status = 'active', challenge_number = ?,
-                       task_expires_at = ?, task_message_id = NULL, updated_at = ?
+                       task_expires_at = ?, task_message_id = NULL,
+                       task_delivered_at = NULL, delivery_state = 'sending',
+                       updated_at = ?
                    WHERE telegram_id = ? AND task_status = 'waiting'
                      AND next_task_at <= ?
                      AND EXISTS (
@@ -127,23 +145,47 @@ class CaptchaService:
         task_expires_at: str,
     ) -> bool:
         """Persist delivery only if the same challenge is still active."""
-        changed = await self._database.execute(
-            """UPDATE captcha_state SET task_message_id = ?, updated_at = ?
-               WHERE telegram_id = ? AND task_status = 'active'
-                 AND challenge_number = ? AND task_expires_at = ?
-                 AND task_message_id IS NULL""",
-            (
-                message_id, self._iso(self._now()), telegram_id,
-                challenge_number, task_expires_at,
-            ),
-        )
-        return changed == 1
+        async with self._database.transaction() as connection:
+            now = self._now()
+            delivered_at = self._iso(now)
+            expires_at = self._iso(now + timedelta(minutes=30))
+            cursor = await connection.execute(
+                """UPDATE captcha_state
+                   SET task_message_id = ?, task_delivered_at = ?,
+                       task_expires_at = ?, delivery_state = 'delivered', updated_at = ?
+                   WHERE telegram_id = ? AND task_status = 'active'
+                     AND delivery_state = 'sending'
+                     AND challenge_number = ? AND task_expires_at = ?
+                     AND task_message_id IS NULL""",
+                (
+                    message_id, delivered_at, expires_at, delivered_at,
+                    telegram_id, challenge_number, task_expires_at,
+                ),
+            )
+            changed = cursor.rowcount
+            await cursor.close()
+            if changed == 1:
+                return True
+
+            # A commit may succeed even if the caller observes a transient error.
+            # Treat the same already-persisted Telegram message ID as success.
+            cursor = await connection.execute(
+                """SELECT 1 FROM captcha_state
+                   WHERE telegram_id = ? AND task_status = 'active'
+                     AND delivery_state = 'delivered'
+                     AND challenge_number = ? AND task_message_id = ?
+                     AND task_delivered_at IS NOT NULL""",
+                (telegram_id, challenge_number, message_id),
+            )
+            existing = await cursor.fetchone()
+            await cursor.close()
+            return existing is not None
 
     async def answer(self, telegram_id: int, raw_answer: str) -> dict[str, object]:
         """Apply an answer once, including expiry and score update atomically."""
-        now = self._now()
-        next_at = self._iso(now + self._interval())
         async with self._database.transaction() as connection:
+            now = self._now()
+            now_text = self._iso(now)
             cursor = await connection.execute(
                 """SELECT 1 FROM whitelist_entries AS w
                    WHERE w.telegram_id = ? AND w.bot_name = 'captcha'
@@ -153,7 +195,7 @@ class CaptchaService:
                          AND (b.bot_name IS NULL OR b.bot_name = 'captcha')
                          AND (b.expires_at IS NULL OR b.expires_at > ?)
                      )""",
-                (telegram_id, self._iso(now)),
+                (telegram_id, now_text),
             )
             allowed = await cursor.fetchone() is not None
             await cursor.close()
@@ -161,7 +203,8 @@ class CaptchaService:
                 return {"status": "forbidden"}
 
             cursor = await connection.execute(
-                """SELECT challenge_number, task_expires_at, task_message_id
+                """SELECT challenge_number, task_expires_at, task_message_id,
+                          task_delivered_at, delivery_state
                    FROM captcha_state
                    WHERE telegram_id = ? AND task_status = 'active'""",
                 (telegram_id,),
@@ -173,7 +216,11 @@ class CaptchaService:
 
             message_id = row["task_message_id"]
             expiry = datetime.fromisoformat(str(row["task_expires_at"]))
-            if expiry <= now:
+            if (
+                row["delivery_state"] in ("delivered", "uncertain", "pending")
+                and expiry <= now
+            ):
+                next_at = self._iso(now + self._interval())
                 await self._close_task(connection, telegram_id, next_at, now)
                 return {"status": "expired", "message_id": message_id}
 
@@ -184,6 +231,7 @@ class CaptchaService:
             if parsed != row["challenge_number"]:
                 return {"status": "incorrect", "message_id": message_id}
 
+            next_at = self._iso(now + self._interval())
             await connection.execute(
                 """INSERT INTO captcha_scores (telegram_id, points, updated_at)
                    VALUES (?, 1, ?)
@@ -210,14 +258,12 @@ class CaptchaService:
         """Close a bounded batch atomically and return eligible notification targets."""
         if not 1 <= limit <= 1000:
             raise ValueError("CAPTCHA expiry batch limit must be between 1 and 1000")
-        now = self._now()
-        now_text = self._iso(now)
         expired: list[dict[str, int | None]] = []
 
-        # Read eligibility and close each task under one write transaction. This
-        # prevents a concurrent block/whitelist change from racing notification
-        # eligibility between the initial SELECT and the state transition.
+        # Read time only after acquiring the write lock to avoid stale expiry checks.
         async with self._database.transaction() as connection:
+            now = self._now()
+            now_text = self._iso(now)
             cursor = await connection.execute(
                 """SELECT s.telegram_id, s.task_message_id, s.task_expires_at,
                           CASE WHEN EXISTS (
@@ -231,7 +277,9 @@ class CaptchaService:
                                 AND (b.expires_at IS NULL OR b.expires_at > ?)
                           ) THEN 1 ELSE 0 END AS can_notify
                    FROM captcha_state AS s
-                   WHERE s.task_status = 'active' AND s.task_expires_at <= ?
+                   WHERE s.task_status = 'active'
+                     AND s.delivery_state IN ('delivered', 'uncertain', 'pending')
+                     AND s.task_expires_at <= ?
                    ORDER BY s.task_expires_at, s.telegram_id LIMIT ?""",
                 (now_text, now_text, limit),
             )
@@ -271,17 +319,74 @@ class CaptchaService:
         """Delay retry of the exact challenge without invalidating possible delivery."""
         if retry_delay <= timedelta(0):
             raise ValueError("retry_delay must be positive")
-        now = self._now()
-        await self._database.execute(
-            """UPDATE captcha_state SET next_task_at = ?, updated_at = ?
-               WHERE telegram_id = ? AND task_status = 'active'
-                 AND challenge_number = ? AND task_expires_at = ?
-                 AND task_message_id IS NULL""",
-            (
-                self._iso(now + retry_delay), self._iso(now), telegram_id,
-                challenge_number, task_expires_at,
-            ),
-        )
+        async with self._database.transaction() as connection:
+            now = self._now()
+            now_text = self._iso(now)
+            expires_at = datetime.fromisoformat(task_expires_at)
+            retry_at = now + retry_delay
+            # The original expiry is only a provisional guard until Telegram
+            # confirms delivery. Keep the same challenge retryable even when
+            # its backoff reaches or exceeds that provisional 30-minute window.
+            retry_expiry = (
+                retry_at + timedelta(minutes=30)
+                if retry_at >= expires_at
+                else expires_at
+            )
+            cursor = await connection.execute(
+                """UPDATE captcha_state
+                   SET next_task_at = ?, task_expires_at = ?,
+                       delivery_state = 'pending', updated_at = ?
+                   WHERE telegram_id = ? AND task_status = 'active'
+                     AND delivery_state = 'sending'
+                     AND challenge_number = ? AND task_expires_at = ?
+                     AND task_message_id IS NULL""",
+                (
+                    self._iso(retry_at), self._iso(retry_expiry), now_text,
+                    telegram_id, challenge_number, task_expires_at,
+                ),
+            )
+            await cursor.close()
+
+    async def mark_delivery_uncertain(
+        self,
+        telegram_id: int,
+        *,
+        challenge_number: int,
+        task_expires_at: str,
+    ) -> None:
+        """Stop automatic retries when Telegram may already have accepted the send."""
+        async with self._database.transaction() as connection:
+            now = self._now()
+            now_text = self._iso(now)
+            cursor = await connection.execute(
+                """UPDATE captcha_state
+                   SET delivery_state = 'uncertain', task_expires_at = ?, updated_at = ?
+                   WHERE telegram_id = ? AND task_status = 'active'
+                     AND delivery_state = 'sending'
+                     AND challenge_number = ? AND task_expires_at = ?
+                     AND task_message_id IS NULL""",
+                (
+                    self._iso(now + timedelta(minutes=30)), now_text, telegram_id,
+                    challenge_number, task_expires_at,
+                ),
+            )
+            await cursor.close()
+
+    async def recover_uncertain_deliveries(self) -> int:
+        """Convert sends left in-flight by a previous process into non-retryable tasks."""
+        async with self._database.transaction() as connection:
+            now = self._now()
+            now_text = self._iso(now)
+            cursor = await connection.execute(
+                """UPDATE captcha_state
+                   SET delivery_state = 'uncertain', task_expires_at = ?, updated_at = ?
+                   WHERE task_status = 'active' AND delivery_state = 'sending'
+                     AND task_message_id IS NULL""",
+                (self._iso(now + timedelta(minutes=30)), now_text),
+            )
+            changed = cursor.rowcount
+            await cursor.close()
+            return changed
 
     async def score(self, telegram_id: int) -> int:
         row = await self._database.fetch_one(
@@ -301,7 +406,8 @@ class CaptchaService:
     ) -> bool:
         query = """UPDATE captcha_state SET task_status = 'waiting', next_task_at = ?,
                    challenge_number = NULL, task_expires_at = NULL, task_message_id = NULL,
-                   updated_at = ? WHERE telegram_id = ? AND task_status = 'active'"""
+                   task_delivered_at = NULL, delivery_state = 'pending', updated_at = ?
+                   WHERE telegram_id = ? AND task_status = 'active'"""
         parameters: tuple[object, ...] = (next_at, self._iso(now), telegram_id)
         if expected_expiry is not None:
             query += " AND task_expires_at = ? AND task_expires_at <= ?"

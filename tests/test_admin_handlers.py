@@ -1,8 +1,12 @@
 """Tests for Admin Bot status reporting helpers."""
 
+import os
+
 import pytest
 
 from tg_system.admin_bot.handlers import (
+    _load_activity_page,
+    _load_anonymous_logs,
     _load_scores_page,
     _parse_anonymous_log_limit,
     _parse_page_number,
@@ -44,14 +48,15 @@ async def test_process_status_uses_live_lock_and_bounded_latest_event_history(da
     finally:
         lock.release()
 
-    assert lines[1] == (
-        "• companion: работает (блокировка активна); PID: —; "
-        "запуск: 2026-12-06T11:01:00+00:00; "
-        "последняя авария: 2026-12-06T11:00:00+00:00"
+    assert lines[1].startswith(
+        f"• companion: работает (блокировка активна); PID: {os.getpid()};"
     )
+    assert "запуск: —;" not in lines[1]
+    assert "последняя авария: 2026-12-06T11:00:00+00:00" in lines[1]
     assert lines[2:] == [
         "• anonymous: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
         "• captcha: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
+        "• blackjack: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
     ]
 
 
@@ -80,8 +85,9 @@ async def test_manually_started_bot_is_visible_without_supervisor_event(database
         lock.release()
 
     assert lines[2].startswith(
-        "• anonymous: работает (блокировка активна); PID: —;"
+        f"• anonymous: работает (блокировка активна); PID: {os.getpid()};"
     )
+    assert "запуск: —;" not in lines[2]
 
 
 @pytest.mark.asyncio
@@ -167,3 +173,94 @@ async def test_scores_page_query_is_bounded_and_preserves_global_ranking(databas
     assert total == 55
     assert page_count == 2
     assert missing_page == []
+
+
+@pytest.mark.asyncio
+async def test_anonymous_admin_logs_include_durable_delivery_state_totals(database):
+    from tg_system.core.access import AccessService
+
+    access = AccessService(database)
+    for telegram_id in (70001, 70002, 70003, 70004):
+        await access.ensure_user(telegram_id)
+    message_cursor = await database._connection.execute(
+        """INSERT INTO anonymous_messages
+           (author_telegram_id, text, created_at)
+           VALUES (?, ?, ?)""",
+        (70001, "hello", "2026-12-07T10:00:00+00:00"),
+    )
+    message_id = message_cursor.lastrowid
+    await message_cursor.close()
+    for recipient_id, status in (
+        (70002, "sent"),
+        (70003, "pending"),
+        (70004, "uncertain"),
+    ):
+        await database.execute(
+            """INSERT INTO anonymous_delivery_outbox
+               (message_id, recipient_telegram_id, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (
+                message_id,
+                recipient_id,
+                status,
+                "2026-12-07T10:00:00+00:00",
+                "2026-12-07T10:00:00+00:00",
+            ),
+        )
+
+    rows = await _load_anonymous_logs(database, 20)
+
+    assert rows[0]["author_telegram_id"] == 70001
+    assert rows[0]["recipient_count"] == 3
+    assert rows[0]["sent_count"] == 1
+    assert rows[0]["pending_count"] == 1
+    assert rows[0]["uncertain_count"] == 1
+    assert rows[0]["failed_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_admin_activity_history_shows_user_bot_time_and_duration(database):
+    from tg_system.core.access import AccessService
+
+    access = AccessService(database)
+    await access.ensure_user(71001)
+    await access.ensure_user(71002)
+    await database.execute(
+        """INSERT INTO bot_activity
+           (telegram_id, bot_name, started_at, ended_at, last_seen_at)
+           VALUES (?, 'companion', ?, NULL, ?)""",
+        (
+            71001,
+            "2026-12-07T10:00:00+00:00",
+            "2026-12-07T10:10:00+00:00",
+        ),
+    )
+    await database.execute(
+        """INSERT INTO bot_activity
+           (telegram_id, bot_name, started_at, ended_at, last_seen_at)
+           VALUES (?, 'anonymous', ?, ?, ?)""",
+        (
+            71002,
+            "2026-12-07T09:00:00+00:00",
+            "2026-12-07T09:05:00+00:00",
+            "2026-12-07T09:05:00+00:00",
+        ),
+    )
+
+    all_rows = await _load_activity_page(database, None, 10)
+    companion_rows = await _load_activity_page(database, "companion", 10)
+
+    assert all_rows[0]["telegram_id"] == 71001
+    assert all_rows[0]["bot_name"] == "companion"
+    assert all_rows[0]["ended_at"] is None
+    assert abs(all_rows[0]["duration_seconds"] - 600) <= 1
+    assert all_rows[1]["telegram_id"] == 71002
+    assert all_rows[1]["ended_at"] == "2026-12-07T09:05:00+00:00"
+    assert companion_rows == [all_rows[0]]
+
+
+@pytest.mark.asyncio
+async def test_admin_activity_history_validates_bot_and_limit(database):
+    assert await _load_activity_page(database, "blackjack", 10) == []
+    with pytest.raises(ValueError, match="Activity limit"):
+        await _load_activity_page(database, None, 0)

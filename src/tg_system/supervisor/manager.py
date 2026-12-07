@@ -14,6 +14,7 @@ from typing import Literal
 
 import psutil
 
+from tg_system.core.config import Settings
 from tg_system.core.database import Database
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 from tg_system.supervisor.registry import ProcessDefinition
@@ -95,6 +96,7 @@ class _ManagedProcess:
     restart_times: deque[float] = field(default_factory=deque)
     expected_stop: bool = False
     descendants: dict[int, float] = field(default_factory=dict)
+    persisted_descendants: dict[int, float] = field(default_factory=dict)
 
 
 def _terminate_tracked_descendants(descendants: dict[int, float]) -> bool:
@@ -160,6 +162,7 @@ class ProcessManager:
         restart_limit: int = 3,
         restart_window: float = 300.0,
         restart_delay: float = 2.0,
+        settings: Settings | None = None,
     ) -> None:
         if stop_timeout <= 0 or restart_window <= 0 or restart_delay < 0:
             raise ValueError("Process timing settings are invalid")
@@ -176,12 +179,46 @@ class ProcessManager:
         self._restart_limit = restart_limit
         self._restart_window = restart_window
         self._restart_delay = restart_delay
+        self._settings_environment = (
+            {
+                f"TG_SYSTEM_{name.upper()}": str(value)
+                for name, value in settings.model_dump().items()
+                if value is not None
+            }
+            if settings is not None
+            else {}
+        )
         self._items = {
             name: _ManagedProcess(definition)
             for name, definition in self._registry.items()
         }
         self._lock = asyncio.Lock()
         self._closing = False
+
+    async def recover_orphans(self) -> None:
+        """Terminate persisted model/helper processes left by a previous Supervisor."""
+        for item in self._items.values():
+            rows = await self._database.fetch_all(
+                """SELECT pid, create_time FROM supervisor_child_processes
+                   WHERE process_name = ?""",
+                (item.definition.name,),
+            )
+            item.descendants = {
+                int(row["pid"]): float(row["create_time"]) for row in rows
+            }
+            item.persisted_descendants = dict(item.descendants)
+            if not await self._terminate_descendants(item):
+                item.state = "failed"
+                item.last_error = "Could not recover previous child processes"
+                raise RuntimeError(
+                    f"Could not safely recover child processes for {item.definition.name}"
+                )
+            if rows:
+                logger.warning(
+                    "Recovered %s orphaned subprocess record(s) for %s",
+                    len(rows),
+                    item.definition.name,
+                )
 
     async def start(self, name: str) -> ProcessSnapshot:
         """Start a registered process; repeated start requests are idempotent."""
@@ -228,7 +265,7 @@ class ProcessManager:
                 item.last_error = "Could not terminate previous child processes"
             return self._snapshot(item)
 
-        self._capture_descendants(item)
+        await self._capture_descendants(item)
         item.expected_stop = True
         item.state = "stopped"
         try:
@@ -336,7 +373,7 @@ class ProcessManager:
                         item.last_error = "Could not terminate previous child processes"
                     continue
                 if process.returncode is None:
-                    self._capture_descendants(item)
+                    await self._capture_descendants(item)
                     continue
                 item.process = None
                 if not await self._terminate_descendants(item):
@@ -433,12 +470,18 @@ class ProcessManager:
             await self._commands.finish(command_id)
 
     @staticmethod
-    def _child_environment(definition: ProcessDefinition) -> dict[str, str]:
+    def _child_environment(
+        definition: ProcessDefinition,
+        configured_environment: dict[str, str] | None = None,
+    ) -> dict[str, str]:
         """Pass shared settings and only the selected bot's configuration to a child."""
         bot_prefix = f"TG_SYSTEM_{definition.name.upper()}_"
+        source_environment = dict(os.environ)
+        if configured_environment:
+            source_environment.update(configured_environment)
         environment = {
             key: value
-            for key, value in os.environ.items()
+            for key, value in source_environment.items()
             if (
                 key.upper() in _CHILD_ENV_ALLOWLIST
                 or key.upper().startswith(_CHILD_ENV_ALLOW_PREFIXES)
@@ -457,8 +500,8 @@ class ProcessManager:
         environment["TG_SYSTEM_SUPERVISOR_CREATE_TIME"] = repr(parent.create_time())
         return environment
 
-    def _capture_descendants(self, item: _ManagedProcess) -> None:
-        """Remember descendant process identities while their bot parent is alive."""
+    async def _capture_descendants(self, item: _ManagedProcess) -> None:
+        """Persist descendant identities while their bot parent is alive."""
         process = item.process
         if process is None or process.returncode is not None:
             return
@@ -472,9 +515,10 @@ class ProcessManager:
                 item.definition.name,
             )
             return
+
         for child in children:
             try:
-                item.descendants[child.pid] = child.create_time()
+                create_time = child.create_time()
             except psutil.NoSuchProcess:
                 continue
             except psutil.Error:
@@ -483,9 +527,59 @@ class ProcessManager:
                     child.pid,
                     item.definition.name,
                 )
+                continue
+
+            item.descendants[child.pid] = create_time
+            previous_persisted = item.persisted_descendants.get(child.pid)
+            if previous_persisted is not None and math.isclose(
+                previous_persisted, create_time, rel_tol=0.0, abs_tol=0.01
+            ):
+                continue
+            try:
+                await self._database.execute(
+                    """INSERT INTO supervisor_child_processes
+                       (process_name, pid, create_time, updated_at)
+                       VALUES (?, ?, ?, ?)
+                       ON CONFLICT(process_name, pid) DO UPDATE SET
+                           create_time = excluded.create_time,
+                           updated_at = excluded.updated_at""",
+                    (
+                        item.definition.name,
+                        child.pid,
+                        create_time,
+                        self._now(),
+                    ),
+                )
+            except Exception:
+                # The in-memory identity is still available for graceful cleanup.
+                # If persistence is unavailable, the bot's parent guard remains a
+                # second cleanup path when Supervisor exits unexpectedly.
+                logger.exception(
+                    "Could not persist descendant identity PID %s for %s",
+                    child.pid,
+                    item.definition.name,
+                )
+            else:
+                item.persisted_descendants[child.pid] = create_time
 
     async def _terminate_descendants(self, item: _ManagedProcess) -> bool:
-        descendants = item.descendants
+        try:
+            rows = await self._database.fetch_all(
+                """SELECT pid, create_time FROM supervisor_child_processes
+                   WHERE process_name = ?""",
+                (item.definition.name,),
+            )
+        except Exception:
+            logger.exception(
+                "Could not load persisted subprocess identities for %s",
+                item.definition.name,
+            )
+            return False
+
+        descendants = {
+            int(row["pid"]): float(row["create_time"]) for row in rows
+        }
+        descendants.update(item.descendants)
         if not descendants:
             return True
         try:
@@ -498,9 +592,24 @@ class ProcessManager:
                 item.definition.name,
             )
             return False
-        if cleaned:
-            item.descendants = {}
-        return cleaned
+        if not cleaned:
+            return False
+
+        item.descendants = {}
+        item.persisted_descendants = {}
+        try:
+            await self._database.execute(
+                "DELETE FROM supervisor_child_processes WHERE process_name = ?",
+                (item.definition.name,),
+            )
+        except Exception:
+            # All recorded identities have already been checked and terminated.
+            # Stale rows are safe: creation-time checks prevent PID-reuse kills.
+            logger.exception(
+                "Could not clear recovered subprocess records for %s",
+                item.definition.name,
+            )
+        return True
 
     async def _spawn(self, item: _ManagedProcess, *, is_restart: bool) -> None:
         process = item.process
@@ -514,7 +623,7 @@ class ProcessManager:
         child = await asyncio.create_subprocess_exec(
             *argv,
             cwd=os.fspath(self._project_root),
-            env=self._child_environment(definition),
+            env=self._child_environment(definition, self._settings_environment),
             stdin=asyncio.subprocess.DEVNULL,
             # Inherit the supervisor's streams so container logs include child logs.
         )

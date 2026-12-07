@@ -4,11 +4,12 @@ import asyncio
 import os
 import sqlite3
 import stat
+from datetime import datetime, timedelta
 
 import aiosqlite
 import pytest
 
-from tg_system.core.database import Database
+from tg_system.core.database import _MIGRATIONS, Database
 
 
 @pytest.mark.asyncio
@@ -231,6 +232,7 @@ async def test_migration_preserves_original_error_when_rollback_fails(
         raise RuntimeError("rollback failed")
 
     monkeypatch.setattr(aiosqlite.Connection, "rollback", fail_rollback)
+    await database.execute("DELETE FROM schema_migrations")
     monkeypatch.setattr(
         database_module,
         "_MIGRATIONS",
@@ -294,3 +296,93 @@ async def test_open_preserves_original_error_when_connection_close_fails(
     await database.close()
     assert not database.is_open
     assert calls == 2
+
+
+@pytest.mark.asyncio
+async def test_open_rejects_unknown_future_migration_version(tmp_path):
+    path = tmp_path / "future-schema.sqlite3"
+    initial = Database(path)
+    await initial.open()
+    await initial.close()
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (999, ?)",
+            ("2026-12-07T00:00:00Z",),
+        )
+
+    reopened = Database(path)
+    with pytest.raises(RuntimeError, match="unsupported or non-contiguous"):
+        await reopened.open()
+
+    assert not reopened.is_open
+
+
+@pytest.mark.asyncio
+async def test_open_rejects_gapped_migration_history(tmp_path):
+    path = tmp_path / "gapped-schema.sqlite3"
+    initial = Database(path)
+    await initial.open()
+    await initial.close()
+    with sqlite3.connect(path) as connection:
+        connection.execute("DELETE FROM schema_migrations WHERE version = 5")
+
+    reopened = Database(path)
+    with pytest.raises(RuntimeError, match="unsupported or non-contiguous"):
+        await reopened.open()
+
+    assert not reopened.is_open
+
+
+@pytest.mark.asyncio
+async def test_captcha_delivery_migration_backfills_deadline_from_message_delivery(
+    tmp_path,
+):
+    path = tmp_path / "pre-delivery-timer.sqlite3"
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(
+            """CREATE TABLE schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at TEXT NOT NULL
+            )"""
+        )
+        for version, statements in _MIGRATIONS[:-1]:
+            for statement in statements:
+                connection.execute(statement)
+            connection.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (version, "2026-12-07T00:00:00Z"),
+            )
+        connection.execute(
+            """INSERT INTO users (telegram_id, created_at, updated_at)
+               VALUES (123, '2026-12-07T10:00:00+00:00', '2026-12-07T10:00:00+00:00')"""
+        )
+        connection.execute(
+            """INSERT INTO whitelist_entries (telegram_id, bot_name, created_at)
+               VALUES (123, 'captcha', '2026-12-07T10:00:00+00:00')"""
+        )
+        connection.execute(
+            """INSERT INTO captcha_state
+               (telegram_id, next_task_at, task_status, challenge_number,
+                task_expires_at, task_message_id, updated_at)
+               VALUES (123, '2026-12-07T10:00:00+00:00', 'active', 42,
+                       '2026-12-07T17:30:00+00:00', 456,
+                       '2026-12-07T17:10:00+00:00')"""
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    database = Database(path)
+    await database.open()
+    try:
+        row = await database.fetch_one(
+            """SELECT task_delivered_at, task_expires_at FROM captcha_state
+               WHERE telegram_id = 123"""
+        )
+        assert row["task_delivered_at"] == "2026-12-07T17:10:00+00:00"
+        delivered = datetime.fromisoformat(row["task_delivered_at"])
+        expires = datetime.fromisoformat(row["task_expires_at"])
+        assert (expires - delivered) == timedelta(minutes=30)
+    finally:
+        await database.close()
