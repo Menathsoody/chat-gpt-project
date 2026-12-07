@@ -23,8 +23,7 @@ from tg_system.supervisor.registry import ProcessDefinition, default_registry
 def test_default_registry_contains_only_supported_bots() -> None:
     registry = default_registry()
 
-    assert set(registry) == {"blackjack", "companion", "anonymous", "captcha"}
-    assert registry["blackjack"].module == "tg_system.blackjack"
+    assert set(registry) == {"companion", "anonymous", "captcha"}
     assert registry["companion"].module == "tg_system.ai_companion"
     assert all(definition.module.startswith("tg_system.") for definition in registry.values())
 
@@ -732,11 +731,5 @@ async def test_stop_reports_terminate_permission_error_and_keeps_process(
     await manager.close()
 
 
-def test_child_environment_passes_only_blackjack_token_to_blackjack(database, monkeypatch):
-    monkeypatch.setenv("TG_SYSTEM_BLACKJACK_BOT_TOKEN", "blackjack-secret")
-    monkeypatch.setenv("TG_SYSTEM_OWNER_TELEGRAM_ID", "12345")
-    monkeypatch.setenv("TG_SYSTEM_COMPANION_BOT_TOKEN", "companion-secret")
-    environment = ProcessManager._child_environment(default_registry()["blackjack"])
-    assert environment["TG_SYSTEM_BLACKJACK_BOT_TOKEN"] == "blackjack-secret"
     assert environment["TG_SYSTEM_OWNER_TELEGRAM_ID"] == "12345"
     assert "TG_SYSTEM_COMPANION_BOT_TOKEN" not in environment
