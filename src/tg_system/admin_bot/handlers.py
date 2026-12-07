@@ -436,7 +436,7 @@ def build_router(
             report.append(
                 f"#{row['id']} | автор: {row['author_telegram_id']} | {row['created_at']}\n"
                 f"{str(row['text'])[:3000]}\n"
-                f"Ответ на внутреннее сообщение: {row['reply_to_message_id'] or 'нет'}\\n"
+                f"Ответ на внутреннее сообщение: {row['reply_to_message_id'] or 'нет'}\n"
                 f"Доставка: отправлено {row['sent_count']}/{row['recipient_count']}; "
                 f"ожидает {row['pending_count']}; "
                 f"неопределённо {row['uncertain_count']}; "
