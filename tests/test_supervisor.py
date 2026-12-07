@@ -868,7 +868,7 @@ def test_child_environment_includes_selected_settings_loaded_from_dotenv(
         default_registry()["companion"], manager._settings_environment
     )
 
-    assert anonymous["TG_SYSTEM_DATABASE_PATH"] == "/dotenv/data.sqlite3"
+    assert Path(anonymous["TG_SYSTEM_DATABASE_PATH"]) == Path("/dotenv/data.sqlite3")
     assert anonymous["TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS"] == "7000"
     assert anonymous["TG_SYSTEM_LOG_LEVEL"] == "DEBUG"
     assert anonymous["TG_SYSTEM_ANONYMOUS_BOT_TOKEN"] == "anonymous-from-dotenv"
