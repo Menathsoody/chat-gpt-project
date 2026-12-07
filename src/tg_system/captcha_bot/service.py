@@ -51,8 +51,7 @@ class CaptchaService:
                    (s.task_status = 'waiting' AND s.next_task_at <= ?)
                    OR
                    (s.task_status = 'active' AND s.delivery_state = 'pending'
-                    AND s.task_message_id IS NULL AND s.next_task_at <= ?
-                    AND s.task_expires_at > ?)
+                    AND s.task_message_id IS NULL AND s.next_task_at <= ?)
                )
                  AND NOT EXISTS (
                    SELECT 1 FROM user_blocks AS b
@@ -61,7 +60,7 @@ class CaptchaService:
                      AND (b.expires_at IS NULL OR b.expires_at > ?)
                  )
                ORDER BY COALESCE(s.task_expires_at, s.next_task_at) LIMIT ?""",
-            (now, now, now, now, limit),
+            (now, now, now, limit),
         )
         return [int(row["telegram_id"]) for row in rows]
 
@@ -78,14 +77,13 @@ class CaptchaService:
                    WHERE s.telegram_id = ? AND s.task_status = 'active'
                      AND s.delivery_state = 'pending'
                      AND s.task_message_id IS NULL AND s.next_task_at <= ?
-                     AND s.task_expires_at > ?
                      AND NOT EXISTS (
                        SELECT 1 FROM user_blocks AS b
                        WHERE b.telegram_id = s.telegram_id
                          AND (b.bot_name IS NULL OR b.bot_name = 'captcha')
                          AND (b.expires_at IS NULL OR b.expires_at > ?)
                      )""",
-                (telegram_id, now_text, now_text, now_text),
+                (telegram_id, now_text, now_text),
             )
             pending = await cursor.fetchone()
             await cursor.close()
@@ -278,7 +276,7 @@ class CaptchaService:
                           ) THEN 1 ELSE 0 END AS can_notify
                    FROM captcha_state AS s
                    WHERE s.task_status = 'active'
-                     AND s.delivery_state IN ('delivered', 'uncertain', 'pending')
+                     AND s.delivery_state IN ('delivered', 'uncertain')
                      AND s.task_expires_at <= ?
                    ORDER BY s.task_expires_at, s.telegram_id LIMIT ?""",
                 (now_text, now_text, limit),
