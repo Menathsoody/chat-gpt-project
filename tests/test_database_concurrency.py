@@ -56,3 +56,48 @@ async def test_two_connections_serialize_concurrent_writes_without_lost_updates(
         assert row["value"] == 100
     finally:
         await asyncio.gather(first.close(), second.close())
+
+
+@pytest.mark.asyncio
+async def test_cancelled_begin_immediate_rolls_back_after_lock_release(
+    tmp_path, monkeypatch
+):
+    database_path = tmp_path / "cancelled-begin.sqlite3"
+    first = Database(database_path, busy_timeout_ms=5000)
+    second = Database(database_path, busy_timeout_ms=5000)
+    await asyncio.gather(first.open(), second.open())
+    try:
+        first_transaction = first.transaction()
+        await first_transaction.__aenter__()
+
+        begin_started = asyncio.Event()
+        original_execute = second._connection.execute
+
+        async def tracked_execute(query, parameters=()):
+            if query == "BEGIN IMMEDIATE":
+                begin_started.set()
+            return await original_execute(query, parameters)
+
+        monkeypatch.setattr(second._connection, "execute", tracked_execute)
+
+        async def use_second_connection():
+            async with second.transaction():
+                pass
+
+        task = asyncio.create_task(use_second_connection())
+        await asyncio.wait_for(begin_started.wait(), timeout=1)
+        task.cancel()
+
+        # Release the first connection so the queued BEGIN can finish and the
+        # cancellation cleanup can roll it back on the second connection.
+        await first_transaction.__aexit__(None, None, None)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=2)
+
+        assert not second._connection.in_transaction
+        row = await second.fetch_one("SELECT 1 AS value")
+        assert row["value"] == 1
+    finally:
+        if first._connection is not None and first._connection.in_transaction:
+            await first._connection.rollback()
+        await asyncio.gather(first.close(), second.close())
