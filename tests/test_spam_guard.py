@@ -169,3 +169,17 @@ async def test_future_dated_events_do_not_trigger_spam_block(database) -> None:
 )
 def test_only_explicitly_allowed_spam_status_passes_to_handlers(status, allowed):
     assert is_allowed_status(status) is allowed
+
+
+@pytest.mark.asyncio
+async def test_shared_spam_block_survives_clearing_only_one_bot(database):
+    access = AccessService(database)
+    guard = SpamGuard(database)
+    await access.add_to_whitelist(80808, ("anonymous",))
+
+    for _ in range(9):
+        assert await guard.check(80808, "anonymous") == "allowed"
+    assert await guard.check(80808, "anonymous") == "newly_blocked"
+
+    assert await access.clear_blocks(80808, "anonymous") == 1
+    assert await guard.check(80808, "anonymous") == "blocked"
