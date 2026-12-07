@@ -152,3 +152,19 @@ async def test_future_dated_events_do_not_trigger_spam_block(database) -> None:
     guard = SpamGuard(database, now=clock, message_limit=2)
 
     assert await guard.check(70707, "companion") == "allowed"
+
+
+@pytest.mark.asyncio
+async def test_shared_spam_block_cannot_be_bypassed_by_clearing_only_one_bot(database):
+    access = AccessService(database)
+    guard = SpamGuard(database)
+    await access.add_to_whitelist(80808, ("anonymous",))
+
+    for _ in range(10):
+        status = await guard.check(80808, "anonymous")
+    assert status == "newly_blocked"
+
+    assert await access.clear_blocks(80808, "anonymous") == 1
+
+    # The remaining Companion spam block still protects the shared policy.
+    assert await guard.check(80808, "anonymous") == "blocked"
