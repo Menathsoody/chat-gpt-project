@@ -1,5 +1,11 @@
 services:
   supervisor:
+    build:
+      context: .
+      dockerfile: Dockerfile.gpu
+    image: tg-system:gpu
+    environment:
+      LD_LIBRARY_PATH: /opt/llama.cpp/build/bin:/usr/local/cuda/lib64
     deploy:
       resources:
         reservations:
@@ -7,3 +13,6 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+
+  admin:
+    image: tg-system:gpu
