@@ -130,3 +130,85 @@ async def test_anonymous_rejects_text_over_telegram_utf16_limit(database):
     await service.register(101)
 
     assert (await service.prepare_message(101, "😀" * 2049))["status"] == "too_long"
+
+
+@pytest.mark.asyncio
+async def test_prepare_message_creates_durable_pending_delivery_jobs(database):
+    service = await add_participants(database, 101, 202, 303)
+
+    result = await service.prepare_message(101, "queued")
+
+    jobs = await service.pending_deliveries()
+    assert result["status"] == "accepted"
+    assert [job["recipient_telegram_id"] for job in jobs] == [202, 303]
+    assert all(job["message_id"] == result["message_id"] for job in jobs)
+    assert all(job["text"] == "queued" for job in jobs)
+
+
+@pytest.mark.asyncio
+async def test_interrupted_sending_job_becomes_uncertain_and_is_not_replayed(database):
+    service = await add_participants(database, 101, 202)
+    result = await service.prepare_message(101, "do not duplicate")
+    message_id = int(result["message_id"])
+
+    assert await service.mark_delivery_sending(message_id, 202)
+    assert not await service.mark_delivery_sending(message_id, 202)
+
+    changed = await service.recover_interrupted_deliveries()
+
+    assert changed == 1
+    assert await service.pending_deliveries() == []
+    row = await database.fetch_one(
+        """SELECT status, last_error FROM anonymous_delivery_outbox
+           WHERE message_id = ? AND recipient_telegram_id = ?""",
+        (message_id, 202),
+    )
+    assert row["status"] == "uncertain"
+    assert "stopped" in row["last_error"]
+
+
+@pytest.mark.asyncio
+async def test_record_delivery_atomically_saves_reply_mapping_and_sent_state(database):
+    service = await add_participants(database, 101, 202)
+    result = await service.prepare_message(101, "delivered")
+    message_id = int(result["message_id"])
+    assert await service.mark_delivery_sending(message_id, 202)
+
+    await service.record_delivery(message_id, 202, 8802)
+
+    mapping = await database.fetch_one(
+        """SELECT telegram_message_id FROM anonymous_deliveries
+           WHERE message_id = ? AND recipient_telegram_id = ?""",
+        (message_id, 202),
+    )
+    job = await database.fetch_one(
+        """SELECT status, telegram_message_id FROM anonymous_delivery_outbox
+           WHERE message_id = ? AND recipient_telegram_id = ?""",
+        (message_id, 202),
+    )
+    assert mapping["telegram_message_id"] == 8802
+    assert job["status"] == "sent"
+    assert job["telegram_message_id"] == 8802
+
+
+@pytest.mark.asyncio
+async def test_recover_known_telegram_id_completes_reply_mapping_without_resend(database):
+    service = await add_participants(database, 101, 202)
+    result = await service.prepare_message(101, "known Telegram result")
+    message_id = int(result["message_id"])
+    assert await service.mark_delivery_sending(message_id, 202)
+    await service.mark_delivery_uncertain(
+        message_id, 202, "database unavailable after Telegram response",
+        telegram_message_id=9902,
+    )
+
+    recovered = await service.recover_known_deliveries()
+
+    assert recovered == 1
+    assert await service.pending_deliveries() == []
+    mapping = await database.fetch_one(
+        """SELECT telegram_message_id FROM anonymous_deliveries
+           WHERE message_id = ? AND recipient_telegram_id = ?""",
+        (message_id, 202),
+    )
+    assert mapping["telegram_message_id"] == 9902
