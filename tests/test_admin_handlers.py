@@ -3,7 +3,7 @@
 import pytest
 
 from tg_system.admin_bot.handlers import (
-    _load_scores_page,
+    _load_anonymous_logs,\n    _load_scores_page,
     _parse_anonymous_log_limit,
     _parse_page_number,
     _parse_telegram_id,
@@ -167,3 +167,46 @@ async def test_scores_page_query_is_bounded_and_preserves_global_ranking(databas
     assert total == 55
     assert page_count == 2
     assert missing_page == []
+
+
+@pytest.mark.asyncio
+async def test_anonymous_admin_logs_include_durable_delivery_state_totals(database):
+    from tg_system.core.access import AccessService
+
+    access = AccessService(database)
+    for telegram_id in (70001, 70002, 70003, 70004):
+        await access.ensure_user(telegram_id)
+    message_cursor = await database._connection.execute(
+        """INSERT INTO anonymous_messages
+           (author_telegram_id, text, created_at)
+           VALUES (?, ?, ?)""",
+        (70001, "hello", "2026-12-07T10:00:00+00:00"),
+    )
+    message_id = message_cursor.lastrowid
+    await message_cursor.close()
+    for recipient_id, status in (
+        (70002, "sent"),
+        (70003, "pending"),
+        (70004, "uncertain"),
+    ):
+        await database.execute(
+            """INSERT INTO anonymous_delivery_outbox
+               (message_id, recipient_telegram_id, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (
+                message_id,
+                recipient_id,
+                status,
+                "2026-12-07T10:00:00+00:00",
+                "2026-12-07T10:00:00+00:00",
+            ),
+        )
+
+    rows = await _load_anonymous_logs(database, 20)
+
+    assert rows[0]["author_telegram_id"] == 70001
+    assert rows[0]["recipient_count"] == 3
+    assert rows[0]["sent_count"] == 1
+    assert rows[0]["pending_count"] == 1
+    assert rows[0]["uncertain_count"] == 1
+    assert rows[0]["failed_count"] == 0
