@@ -4,6 +4,7 @@ import asyncio
 import os
 import sqlite3
 import stat
+from datetime import datetime, timedelta
 
 import aiosqlite
 import pytest
@@ -380,10 +381,8 @@ async def test_captcha_delivery_migration_backfills_deadline_from_message_delive
                WHERE telegram_id = 123"""
         )
         assert row["task_delivered_at"] == "2026-12-07T17:10:00+00:00"
-        from datetime import datetime
-
         delivered = datetime.fromisoformat(row["task_delivered_at"])
         expires = datetime.fromisoformat(row["task_expires_at"])
-        assert (expires - delivered) == __import__("datetime").timedelta(minutes=30)
+        assert (expires - delivered) == timedelta(minutes=30)
     finally:
         await database.close()
