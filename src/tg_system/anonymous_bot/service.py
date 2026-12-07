@@ -54,9 +54,11 @@ class AnonymousService:
         if telegram_text_length(clean_text) > 4096:
             return {"status": "too_long"}
 
-        now = self._now()
-        now_text = self._iso(now)
         async with self._database.transaction() as connection:
+            # Read time only after acquiring the SQLite write lock so contention
+            # cannot make the one-minute rate limit use a stale timestamp.
+            now = self._now()
+            now_text = self._iso(now)
             cursor = await connection.execute(
                 """SELECT 1 FROM anonymous_participants AS p
                    JOIN whitelist_entries AS w
