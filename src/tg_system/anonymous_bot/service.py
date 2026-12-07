@@ -1,4 +1,4 @@
-"""Anonymous message fan-out, reply mapping, and rate limiting."""
+"""Anonymous message fan-out, durable delivery outbox, reply mapping, and rate limiting."""
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -9,7 +9,7 @@ from tg_system.core.telegram_text import telegram_text_length
 
 
 class AnonymousService:
-    """Persist anonymous messages and the per-recipient Telegram message map."""
+    """Persist anonymous messages and recoverable per-recipient delivery jobs."""
 
     def __init__(
         self,
@@ -47,7 +47,7 @@ class AnonymousService:
         *,
         reply_to_telegram_message_id: int | None = None,
     ) -> dict[str, object]:
-        """Validate, rate-limit, persist and select eligible recipients atomically."""
+        """Validate, rate-limit, persist and enqueue fan-out atomically."""
         clean_text = text.strip()
         if not clean_text:
             return {"status": "empty"}
@@ -146,6 +146,21 @@ class AnonymousService:
             ]
             await cursor.close()
 
+            for recipient in recipients:
+                await connection.execute(
+                    """INSERT INTO anonymous_delivery_outbox
+                       (message_id, recipient_telegram_id,
+                        reply_to_telegram_message_id, status, created_at, updated_at)
+                       VALUES (?, ?, ?, 'pending', ?, ?)""",
+                    (
+                        message_id,
+                        recipient["telegram_id"],
+                        recipient["reply_to_message_id"],
+                        now_text,
+                        now_text,
+                    ),
+                )
+
         return {
             "status": "accepted",
             "message_id": message_id,
@@ -153,19 +168,118 @@ class AnonymousService:
             "recipients": recipients,
         }
 
+    async def pending_deliveries(self) -> list[dict[str, int | str | None]]:
+        """Return queued jobs; sending jobs are never automatically replayed."""
+        rows = await self._database.fetch_all(
+            """SELECT o.message_id, o.recipient_telegram_id, o.reply_to_telegram_message_id,
+                      m.text
+               FROM anonymous_delivery_outbox AS o
+               JOIN anonymous_messages AS m ON m.id = o.message_id
+               WHERE o.status = 'pending'
+               ORDER BY o.created_at, o.message_id, o.recipient_telegram_id"""
+        )
+        return [
+            {
+                "message_id": int(row["message_id"]),
+                "recipient_telegram_id": int(row["recipient_telegram_id"]),
+                "reply_to_message_id": (
+                    int(row["reply_to_telegram_message_id"])
+                    if row["reply_to_telegram_message_id"] is not None else None
+                ),
+                "text": str(row["text"]),
+            }
+            for row in rows
+        ]
+
+    async def recover_interrupted_deliveries(self) -> int:
+        """Mark jobs interrupted during a send as uncertain, never replay them."""
+        return await self._database.execute(
+            """UPDATE anonymous_delivery_outbox
+               SET status = 'uncertain',
+                   last_error = 'Process stopped while Telegram delivery was in progress',
+                   updated_at = ?
+               WHERE status = 'sending'""",
+            (self._iso(self._now()),),
+        )
+
+    async def mark_delivery_sending(self, message_id: int, recipient_id: int) -> bool:
+        """Atomically claim a pending job before making the external Telegram call."""
+        changed = await self._database.execute(
+            """UPDATE anonymous_delivery_outbox
+               SET status = 'sending', attempts = attempts + 1,
+                   last_error = NULL, updated_at = ?
+               WHERE message_id = ? AND recipient_telegram_id = ? AND status = 'pending'""",
+            (self._iso(self._now()), message_id, recipient_id),
+        )
+        return changed == 1
+
+    async def mark_delivery_uncertain(
+        self,
+        message_id: int,
+        recipient_id: int,
+        error: str,
+        *,
+        telegram_message_id: int | None = None,
+    ) -> None:
+        """Persist an ambiguous send outcome without risking a duplicate retry."""
+        await self._database.execute(
+            """UPDATE anonymous_delivery_outbox
+               SET status = 'uncertain', telegram_message_id = ?,
+                   last_error = ?, updated_at = ?
+               WHERE message_id = ? AND recipient_telegram_id = ?
+                 AND status IN ('sending', 'uncertain')""",
+            (
+                telegram_message_id,
+                error[:500],
+                self._iso(self._now()),
+                message_id,
+                recipient_id,
+            ),
+        )
+
+    async def recover_known_deliveries(self) -> int:
+        """Complete mappings when the Telegram message ID was saved before interruption."""
+        rows = await self._database.fetch_all(
+            """SELECT message_id, recipient_telegram_id, telegram_message_id
+               FROM anonymous_delivery_outbox
+               WHERE status = 'uncertain' AND telegram_message_id IS NOT NULL"""
+        )
+        recovered = 0
+        for row in rows:
+            await self.record_delivery(
+                int(row["message_id"]),
+                int(row["recipient_telegram_id"]),
+                int(row["telegram_message_id"]),
+            )
+            recovered += 1
+        return recovered
+
     async def record_delivery(
         self, message_id: int, recipient_id: int, telegram_message_id: int
     ) -> None:
-        """Persist the exact Telegram copy ID used for future reply resolution."""
-        await self._database.execute(
-            """INSERT INTO anonymous_deliveries
-               (message_id, recipient_telegram_id, telegram_message_id, delivered_at)
-               VALUES (?, ?, ?, ?)
-               ON CONFLICT(message_id, recipient_telegram_id) DO UPDATE SET
-                   telegram_message_id = excluded.telegram_message_id,
-                   delivered_at = excluded.delivered_at""",
-            (message_id, recipient_id, telegram_message_id, self._iso(self._now())),
-        )
+        """Atomically persist Telegram's copy ID and mark the outbox job sent."""
+        now_text = self._iso(self._now())
+        async with self._database.transaction() as connection:
+            await connection.execute(
+                """INSERT INTO anonymous_deliveries
+                   (message_id, recipient_telegram_id, telegram_message_id, delivered_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(message_id, recipient_telegram_id) DO UPDATE SET
+                       telegram_message_id = excluded.telegram_message_id,
+                       delivered_at = excluded.delivered_at""",
+                (message_id, recipient_id, telegram_message_id, now_text),
+            )
+            cursor = await connection.execute(
+                """UPDATE anonymous_delivery_outbox
+                   SET status = 'sent', telegram_message_id = ?,
+                       last_error = NULL, updated_at = ?
+                   WHERE message_id = ? AND recipient_telegram_id = ?""",
+                (telegram_message_id, now_text, message_id, recipient_id),
+            )
+            if cursor.rowcount != 1:
+                await cursor.close()
+                raise RuntimeError("Anonymous delivery outbox record is missing")
+            await cursor.close()
 
     async def admin_logs(self, limit: int = 20) -> list[dict[str, int | str]]:
         """Return recent author IDs and message text for the owner-only admin view."""
