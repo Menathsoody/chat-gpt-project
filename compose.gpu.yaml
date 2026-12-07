@@ -16,3 +16,10 @@ services:
 
   admin:
     image: tg-system:gpu
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
