@@ -237,6 +237,18 @@ class AnonymousService:
             ),
         )
 
+    async def mark_delivery_failed(
+        self, message_id: int, recipient_id: int, error: str
+    ) -> None:
+        """Record a definitive Telegram rejection; this job must not be replayed."""
+        await self._database.execute(
+            """UPDATE anonymous_delivery_outbox
+               SET status = 'failed', last_error = ?, updated_at = ?
+               WHERE message_id = ? AND recipient_telegram_id = ?
+                 AND status = 'sending'""",
+            (error[:500], self._iso(self._now()), message_id, recipient_id),
+        )
+
     async def recover_known_deliveries(self) -> int:
         """Complete mappings when the Telegram message ID was saved before interruption."""
         rows = await self._database.fetch_all(
