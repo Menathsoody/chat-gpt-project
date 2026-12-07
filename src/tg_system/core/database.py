@@ -225,6 +225,37 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
             ELSE 'pending'
         END""",
     )),
+    (13, (
+        """CREATE TABLE blackjack_sessions (
+            telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
+            state_json TEXT NOT NULL CHECK (length(state_json) BETWEEN 2 AND 200000),
+            updated_at TEXT NOT NULL
+        )""",
+        """ALTER TABLE spam_events RENAME TO spam_events_v12""",
+        """CREATE TABLE spam_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            telegram_id INTEGER NOT NULL REFERENCES users(telegram_id) ON DELETE CASCADE,
+            bot_name TEXT NOT NULL CHECK (bot_name IN ('companion', 'anonymous', 'blackjack')),
+            received_at TEXT NOT NULL
+        )""",
+        """INSERT INTO spam_events (id, telegram_id, bot_name, received_at)
+           SELECT id, telegram_id, bot_name, received_at FROM spam_events_v12""",
+        """DROP TABLE spam_events_v12""",
+        """CREATE INDEX idx_spam_events_user_time ON spam_events (telegram_id, received_at)""",
+        """CREATE INDEX idx_spam_events_received_at ON spam_events (received_at)""",
+        """ALTER TABLE supervisor_child_processes RENAME TO supervisor_child_processes_v12""",
+        """CREATE TABLE supervisor_child_processes (
+            process_name TEXT NOT NULL CHECK (process_name IN ('companion', 'anonymous', 'captcha', 'blackjack')),
+            pid INTEGER NOT NULL CHECK (pid > 0),
+            create_time REAL NOT NULL CHECK (create_time > 0),
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (process_name, pid)
+        )""",
+        """INSERT INTO supervisor_child_processes (process_name, pid, create_time, updated_at)
+           SELECT process_name, pid, create_time, updated_at FROM supervisor_child_processes_v12""",
+        """DROP TABLE supervisor_child_processes_v12""",
+        """CREATE INDEX idx_supervisor_child_processes_pid ON supervisor_child_processes (pid)""",
+    )),
 )
 
  

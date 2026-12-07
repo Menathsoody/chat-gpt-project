@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from tg_system.core.database import Database
 
-SUPPORTED_BOTS = frozenset({"companion", "anonymous", "captcha"})
+SUPPORTED_BOTS = frozenset({"companion", "anonymous", "captcha", "blackjack"})
 _MAX_ACTIVITY_CACHE_ENTRIES = 4096
 
 
