@@ -97,7 +97,8 @@ class CaptchaService:
             cursor = await connection.execute(
                 """UPDATE captcha_state
                    SET task_status = 'active', challenge_number = ?,
-                       task_expires_at = ?, task_message_id = NULL,\n                       task_delivered_at = NULL, updated_at = ?
+                       task_expires_at = ?, task_message_id = NULL,
+                       task_delivered_at = NULL, updated_at = ?
                    WHERE telegram_id = ? AND task_status = 'waiting'
                      AND next_task_at <= ?
                      AND EXISTS (
@@ -146,7 +147,6 @@ class CaptchaService:
     async def answer(self, telegram_id: int, raw_answer: str) -> dict[str, object]:
         """Apply an answer once, including expiry and score update atomically."""
         now = self._now()
-        next_at = self._iso(now + self._interval())
         async with self._database.transaction() as connection:
             cursor = await connection.execute(
                 """SELECT 1 FROM whitelist_entries AS w
@@ -165,7 +165,7 @@ class CaptchaService:
                 return {"status": "forbidden"}
 
             cursor = await connection.execute(
-                """SELECT challenge_number, task_expires_at, task_message_id
+                """SELECT challenge_number, task_expires_at, task_message_id, task_delivered_at
                    FROM captcha_state
                    WHERE telegram_id = ? AND task_status = 'active'""",
                 (telegram_id,),
@@ -237,7 +237,8 @@ class CaptchaService:
                                 AND (b.expires_at IS NULL OR b.expires_at > ?)
                           ) THEN 1 ELSE 0 END AS can_notify
                    FROM captcha_state AS s
-                   WHERE s.task_status = 'active' AND s.task_delivered_at IS NOT NULL\n                     AND s.task_expires_at <= ?
+                   WHERE s.task_status = 'active' AND s.task_delivered_at IS NOT NULL
+                     AND s.task_expires_at <= ?
                    ORDER BY s.task_expires_at, s.telegram_id LIMIT ?""",
                 (now_text, now_text, limit),
             )
