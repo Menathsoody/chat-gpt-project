@@ -148,7 +148,8 @@ async def test_rate_limit_clock_is_read_after_waiting_for_sqlite_lock(
         service = AnonymousService(second, now=clock)
         assert await service.register(90909)
         await second.execute(
-            "INSERT INTO anonymous_rate_limits (telegram_id, last_message_at) VALUES (?, ?)",
+            """INSERT INTO anonymous_rate_limits (telegram_id, last_message_at)
+               VALUES (?, ?)""",
             (90909, (clock() - timedelta(seconds=59)).isoformat()),
         )
 
