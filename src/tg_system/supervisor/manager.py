@@ -95,6 +95,7 @@ class _ManagedProcess:
     restart_times: deque[float] = field(default_factory=deque)
     expected_stop: bool = False
     descendants: dict[int, float] = field(default_factory=dict)
+    persisted_descendants: dict[int, float] = field(default_factory=dict)
 
 
 def _terminate_tracked_descendants(descendants: dict[int, float]) -> bool:
@@ -194,6 +195,7 @@ class ProcessManager:
             item.descendants = {
                 int(row["pid"]): float(row["create_time"]) for row in rows
             }
+            item.persisted_descendants = dict(item.descendants)
             if not await self._terminate_descendants(item):
                 item.state = "failed"
                 item.last_error = "Could not recover previous child processes"
@@ -510,10 +512,10 @@ class ProcessManager:
                 )
                 continue
 
-            previous = item.descendants.get(child.pid)
             item.descendants[child.pid] = create_time
-            if previous is not None and math.isclose(
-                previous, create_time, rel_tol=0.0, abs_tol=0.01
+            previous_persisted = item.persisted_descendants.get(child.pid)
+            if previous_persisted is not None and math.isclose(
+                previous_persisted, create_time, rel_tol=0.0, abs_tol=0.01
             ):
                 continue
             try:
@@ -540,6 +542,8 @@ class ProcessManager:
                     child.pid,
                     item.definition.name,
                 )
+            else:
+                item.persisted_descendants[child.pid] = create_time
 
     async def _terminate_descendants(self, item: _ManagedProcess) -> bool:
         try:
@@ -575,6 +579,7 @@ class ProcessManager:
             return False
 
         item.descendants = {}
+        item.persisted_descendants = {}
         try:
             await self._database.execute(
                 "DELETE FROM supervisor_child_processes WHERE process_name = ?",
