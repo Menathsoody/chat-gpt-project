@@ -7,7 +7,11 @@ import pytest
 
 from tg_system.core.access import AccessService
 from tg_system.core.database import Database
-from tg_system.core.spam_guard import (\n    SPAM_BLOCK_REASON,\n    SpamGuard,\n    is_allowed_status,\n)
+from tg_system.core.spam_guard import (
+    SPAM_BLOCK_REASON,
+    SpamGuard,
+    is_allowed_status,
+)
 
 
 class Clock:
