@@ -30,6 +30,10 @@ class FakeAsyncClient:
         self.requests.append((path, json))
         return self.responses.pop(0)
 
+    async def get(self, path: str) -> FakeResponse:
+        self.requests.append((path, {}))
+        return self.responses.pop(0)
+
     async def aclose(self) -> None:
         self.closed = True
 
@@ -166,3 +170,25 @@ def test_remote_client_keeps_explicit_proxy_environment_support(monkeypatch) -> 
 def test_client_rejects_api_url_without_hostname(url: str) -> None:
     with pytest.raises(ValueError, match="must include a host"):
         LlamaCppClient(url)
+
+
+@pytest.mark.asyncio
+async def test_client_checks_llama_cpp_health_endpoint(monkeypatch) -> None:
+    fake = FakeAsyncClient()
+    monkeypatch.setattr(
+        "tg_system.ai_companion.client.httpx.AsyncClient",
+        lambda **_kwargs: fake,
+    )
+    client = LlamaCppClient("http://127.0.0.1:8080")
+    fake.responses.append(FakeResponse())
+    await client.health()
+    assert fake.requests == [("/health", {})]
+
+    request = httpx.Request("GET", "http://127.0.0.1:8080/health")
+    response = httpx.Response(503, request=request)
+    fake.responses.append(
+        FakeResponse(error=httpx.HTTPStatusError("unavailable", request=request, response=response))
+    )
+    with pytest.raises(LlamaCppError, match="HTTPStatusError"):
+        await client.health()
+    await client.close()

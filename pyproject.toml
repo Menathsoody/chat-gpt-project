@@ -27,13 +27,12 @@ dev = [
 where = ["src"]
 
 [tool.pytest.ini_options]
-addopts = ["--ignore-glob=*blackjack*"]
+addopts = []
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
 [tool.ruff]
-extend-exclude = ["**/*blackjack*"]
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]

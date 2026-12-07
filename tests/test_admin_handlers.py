@@ -7,6 +7,7 @@ from tg_system.admin_bot.handlers import (
     _parse_anonymous_log_limit,
     _parse_page_number,
     _parse_telegram_id,
+    model_status_line,
     process_status_lines,
 )
 from tg_system.core.bot_lock import BotInstanceLock
@@ -52,6 +53,8 @@ async def test_process_status_uses_live_lock_and_bounded_latest_event_history(da
     assert lines[2:] == [
         "• anonymous: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
         "• captcha: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
+        "• blackjack: ещё не запускался; PID: —; запуск: —; последняя авария: не было",
+        "llama.cpp: состояние пока неизвестно (Companion ещё не передал проверку).",
     ]
 
 
@@ -167,3 +170,17 @@ async def test_scores_page_query_is_bounded_and_preserves_global_ranking(databas
     assert total == 55
     assert page_count == 2
     assert missing_page == []
+
+
+@pytest.mark.asyncio
+async def test_admin_can_read_latest_llama_cpp_health_status(database):
+    await database.execute(
+        """INSERT INTO companion_server_status
+           (id, mode, model, status, checked_at, detail)
+           VALUES (1, 'managed', 'local-model', 'available',
+                   '2026-12-07T10:00:00+00:00', NULL)"""
+    )
+    assert await model_status_line(database) == (
+        "llama.cpp: available | режим: managed | модель: local-model | "
+        "проверено: 2026-12-07T10:00:00+00:00"
+    )

@@ -54,6 +54,7 @@ def test_child_environment_exposes_only_selected_bot_settings(database, monkeypa
         "TG_SYSTEM_COMPANION_API_KEY": "model-secret",
         "TG_SYSTEM_ANONYMOUS_BOT_TOKEN": "anonymous-secret",
         "TG_SYSTEM_CAPTCHA_BOT_TOKEN": "captcha-secret",
+        "TG_SYSTEM_BLACKJACK_BOT_TOKEN": "blackjack-secret",
         "TG_SYSTEM_ADMIN_BOT_TOKEN": "admin-secret",
         "TG_SYSTEM_OWNER_TELEGRAM_ID": "12345",
         "TG_SYSTEM_SUPERVISOR_STOP_TIMEOUT_SECONDS": "10",
@@ -79,6 +80,7 @@ def test_child_environment_exposes_only_selected_bot_settings(database, monkeypa
     assert float(environment["TG_SYSTEM_SUPERVISOR_CREATE_TIME"]) > 0
     assert "TG_SYSTEM_ANONYMOUS_BOT_TOKEN" not in environment
     assert "TG_SYSTEM_CAPTCHA_BOT_TOKEN" not in environment
+    assert "TG_SYSTEM_BLACKJACK_BOT_TOKEN" not in environment
     assert "TG_SYSTEM_ADMIN_BOT_TOKEN" not in environment
     assert "TG_SYSTEM_OWNER_TELEGRAM_ID" not in environment
     assert "TG_SYSTEM_SUPERVISOR_STOP_TIMEOUT_SECONDS" not in environment
@@ -727,3 +729,7 @@ async def test_stop_reports_terminate_permission_error_and_keeps_process(
     assert stopped.pid is None
     assert manager._items["captcha"].process is None
     await manager.close()
+
+
+    assert environment["TG_SYSTEM_OWNER_TELEGRAM_ID"] == "12345"
+    assert "TG_SYSTEM_COMPANION_BOT_TOKEN" not in environment
