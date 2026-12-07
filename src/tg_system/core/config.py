@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     monitor_temperature_c_threshold: float = Field(default=85.0, gt=0, le=150)
     monitor_gpu_temperature_c_threshold: float = Field(default=85.0, gt=0, le=150)
     monitor_gpu_vram_percent_threshold: float = Field(default=95.0, gt=0, le=100)
+    monitor_gpu_utilization_percent_threshold: float = Field(default=95.0, gt=0, le=100)
     anonymous_outbox_max_pending: PositiveInt = 5000
     anonymous_max_recipients: PositiveInt = 100
     sqlite_busy_timeout_ms: int = Field(default=5000, ge=0, le=120000)
