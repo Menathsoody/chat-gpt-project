@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import math
 import os
 import time
 from pathlib import Path
@@ -100,7 +101,9 @@ class BotInstanceLock:
             started_at = float(fields[1])
         except (OSError, UnicodeError, ValueError):
             return None
-        if pid <= 0 or started_at <= 0:
+        if pid <= 0 or not math.isfinite(started_at) or started_at <= 0:
+            return None
+        if started_at > time.time() + 60:
             return None
         return pid, started_at
 
