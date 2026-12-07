@@ -132,7 +132,7 @@ async def test_concurrent_correct_answers_award_exactly_one_point(database) -> N
 
 
 @pytest.mark.asyncio
-async def test_active_challenge_without_delivery_is_retried_after_restart(database) -> None:
+async def test_inflight_challenge_becomes_uncertain_after_restart(database) -> None:
     clock = Clock()
     access = AccessService(database)
     await access.add_to_whitelist(77777, ("captcha",))
@@ -147,10 +147,13 @@ async def test_active_challenge_without_delivery_is_retried_after_restart(databa
         database, randint=lambda low, high: 99, now=clock
     )
 
-    assert await restarted_service.due_user_ids() == [77777]
-    recovered = await restarted_service.activate_due(77777)
-
-    assert recovered == original
+    assert await restarted_service.recover_uncertain_deliveries() == 1
+    assert await restarted_service.due_user_ids() == []
+    assert await restarted_service.activate_due(77777) is None
+    state = await database.fetch_one(
+        "SELECT delivery_state FROM captcha_state WHERE telegram_id = ?", (77777,)
+    )
+    assert state["delivery_state"] == "uncertain"
     assert await restarted_service.score(77777) == 0
 
 
@@ -176,13 +179,16 @@ async def test_undelivered_challenge_does_not_start_response_timer(database):
 
     assert await service.expire_due() == []
     state = await database.fetch_one(
-        "SELECT task_status, task_message_id FROM captcha_state WHERE telegram_id = ?",
+        """SELECT task_status, task_message_id, task_delivered_at, delivery_state
+           FROM captcha_state WHERE telegram_id = ?""",
         (88888,),
     )
     assert state["task_status"] == "active"
     assert state["task_message_id"] is None
-    assert await service.due_user_ids() == [88888]
-    assert await service.activate_due(88888) == challenge
+    assert state["task_delivered_at"] is None
+    assert state["delivery_state"] == "sending"
+    assert await service.due_user_ids() == []
+    assert await service.activate_due(88888) is None
 
     await service.set_task_message_id(
         88888, 123, challenge_number=challenge[0], task_expires_at=challenge[1]
@@ -389,7 +395,7 @@ async def test_active_captcha_allows_unlimited_incorrect_attempts(database) -> N
 
 
 @pytest.mark.asyncio
-async def test_failed_or_ambiguous_delivery_keeps_same_active_challenge(database):
+async def test_retryable_failed_delivery_keeps_same_active_challenge(database):
     clock = Clock()
     service = CaptchaService(database, randint=lambda low, high: 42, now=clock)
     await AccessService(database).add_to_whitelist(91919, ("captcha",))
@@ -416,8 +422,7 @@ async def test_failed_or_ambiguous_delivery_keeps_same_active_challenge(database
     assert state["task_message_id"] is None
     assert state["next_task_at"] == "2026-12-06T17:01:00+00:00"
 
-    # The user can still answer if Telegram accepted the first send but its
-    # response was lost; the retry is delayed rather than invalidating the number.
+    # A confirmed retryable rejection keeps the same challenge active.
     assert (await service.answer(91919, "42"))["status"] == "correct"
 
 
@@ -452,3 +457,30 @@ async def test_failed_delivery_retries_same_challenge_after_delay(database):
     assert await service.due_user_ids() == [92929]
     assert await service.activate_due(92929) == challenge
     assert random_calls == 2  # initial schedule and first activation only
+
+
+@pytest.mark.asyncio
+async def test_uncertain_delivery_is_not_retried_but_can_be_answered(database):
+    clock = Clock()
+    service = CaptchaService(database, randint=lambda low, high: 42, now=clock)
+    await AccessService(database).add_to_whitelist(93939, ("captcha",))
+    assert await service.register(93939)
+    clock.advance(hours=5)
+
+    challenge = await service.activate_due(93939)
+    assert challenge is not None
+    await service.mark_delivery_uncertain(
+        93939,
+        challenge_number=challenge[0],
+        task_expires_at=challenge[1],
+    )
+
+    assert await service.due_user_ids() == []
+    state = await database.fetch_one(
+        "SELECT delivery_state, task_delivered_at FROM captcha_state WHERE telegram_id = ?",
+        (93939,),
+    )
+    assert state["delivery_state"] == "uncertain"
+    assert state["task_delivered_at"] is None
+    assert (await service.answer(93939, "42"))["status"] == "correct"
+    assert await service.score(93939) == 1
