@@ -33,6 +33,10 @@ async def _run() -> None:
             restart_window=settings.supervisor_restart_window_seconds,
             restart_delay=settings.supervisor_restart_delay_seconds,
         )
+        # The previous Supervisor may have crashed after its model/helper process
+        # detached from a bot. Recover persisted PID + creation-time identities
+        # before accepting any new start commands.
+        await manager.recover_orphans()
         monitor_task = asyncio.create_task(
             manager.run_monitor(settings.supervisor_poll_interval_seconds),
             name="process-supervisor",
