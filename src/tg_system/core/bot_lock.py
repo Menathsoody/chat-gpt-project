@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import os
+import time
 from pathlib import Path
 from typing import BinaryIO
 
@@ -69,7 +70,29 @@ class BotInstanceLock:
                 return False
             raise
         self._file = handle
+        try:
+            metadata = f"{os.getpid()} {time.time():.6f}".encode("ascii")
+            handle.seek(0)
+            handle.write(metadata.ljust(64, b" "))
+            handle.flush()
+        except OSError:
+            self.release()
+            raise
         return True
+
+    def read_owner_metadata(self) -> tuple[int, float] | None:
+        """Read the PID and lock-acquisition timestamp left by the lock owner."""
+        try:
+            fields = self.path.read_text(encoding="ascii").split()
+            if len(fields) != 2:
+                return None
+            pid = int(fields[0])
+            started_at = float(fields[1])
+        except (OSError, UnicodeError, ValueError):
+            return None
+        if pid <= 0 or started_at <= 0:
+            return None
+        return pid, started_at
 
     async def acquire(
         self, *, wait: bool = False, poll_interval: float = 0.5
