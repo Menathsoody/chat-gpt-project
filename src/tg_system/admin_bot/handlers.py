@@ -98,9 +98,12 @@ async def process_status_lines(database: Database) -> list[str]:
          ORDER BY id DESC LIMIT 1) AS started_at,
         (SELECT occurred_at FROM process_events
          WHERE process_name = ? AND event_type = 'crashed'
-         ORDER BY id DESC LIMIT 1) AS crashed_at"""
+         ORDER BY id DESC LIMIT 1) AS crashed_at,
+        (SELECT pid FROM process_events
+         WHERE process_name = ? AND event_type IN ('started', 'restarted')
+         ORDER BY id DESC LIMIT 1) AS last_started_pid"""
     for name in BOT_NAMES:
-        row = await database.fetch_one(query, (name, name, name))
+        row = await database.fetch_one(query, (name, name, name, name))
         try:
             active = await asyncio.to_thread(
                 _bot_instance_is_active, database.path, name
@@ -110,11 +113,17 @@ async def process_status_lines(database: Database) -> list[str]:
 
         if active is True:
             state = "работает (блокировка активна)"
+            pid = (
+                row["last_started_pid"]
+                if row is not None and row["latest_event"] in {"started", "restarted"}
+                else None
+            )
         elif active is None:
             state = "не удалось проверить; состояние неизвестно"
         elif row is None or row["latest_event"] is None:
             state = "ещё не запускался"
         else:
+            pid = None
             latest_event = str(row["latest_event"])
             if latest_event == "stopped":
                 state = "остановлен"
@@ -126,7 +135,7 @@ async def process_status_lines(database: Database) -> list[str]:
         started_at = row["started_at"] if row is not None else None
         crashed_at = row["crashed_at"] if row is not None else None
         lines.append(
-            f"• {name}: {state}; PID: —; "
+            f"• {name}: {state}; PID: {pid if pid is not None else '—'}; "
             f"запуск: {started_at or '—'}; "
             f"последняя авария: {crashed_at or 'не было'}"
         )
