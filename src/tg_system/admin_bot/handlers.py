@@ -642,11 +642,21 @@ def build_router(
             lines.append("Датчики температуры: данные недоступны на этой платформе.")
         if data["gpu"]:
             gpu = data["gpu"]
-            lines.append(
-                f"GPU: {gpu['name']} — {gpu['utilization_percent']}%\n"
-                f"VRAM: {gpu['vram_used_mib']}/{gpu['vram_total_mib']} MiB; "
-                f"температура: {gpu['temperature_c']} °C"
-            )
+            devices = gpu.get("devices")
+            if isinstance(devices, list) and devices:
+                for index, device in enumerate(devices):
+                    lines.append(
+                        f"GPU {index + 1}: {device['name']} — "
+                        f"{device['utilization_percent']}%\n"
+                        f"VRAM: {device['vram_used_mib']}/{device['vram_total_mib']} MiB; "
+                        f"температура: {device['temperature_c']} °C"
+                    )
+            else:
+                lines.append(
+                    f"GPU: {gpu['name']} — {gpu['utilization_percent']}%\n"
+                    f"VRAM: {gpu['vram_used_mib']}/{gpu['vram_total_mib']} MiB; "
+                    f"температура: {gpu['temperature_c']} °C"
+                )
         else:
             lines.append("GPU/VRAM/температура GPU: данные недоступны.")
         for disk in data["disks"]:
