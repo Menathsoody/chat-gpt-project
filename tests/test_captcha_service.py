@@ -55,7 +55,11 @@ async def test_expired_challenge_does_not_award_points(database) -> None:
     await AccessService(database).add_to_whitelist(22222, ("captcha",))
     assert await service.register(22222)
     clock.advance(hours=5)
-    assert await service.activate_due(22222) is not None
+    challenge = await service.activate_due(22222)
+    assert challenge is not None
+    await service.set_task_message_id(
+        22222, 987, challenge_number=challenge[0], task_expires_at=challenge[1]
+    )
     clock.advance(minutes=31)
 
     result = await service.answer(22222, "0")
@@ -157,22 +161,35 @@ async def test_due_user_batch_limit_is_validated(database):
 
 
 @pytest.mark.asyncio
-async def test_expired_undelivered_challenge_returns_no_message_id(database):
+async def test_undelivered_challenge_does_not_start_response_timer(database):
     clock = Clock()
     service = CaptchaService(database, randint=lambda low, high: 7, now=clock)
     await AccessService(database).add_to_whitelist(88888, ("captcha",))
     assert await service.register(88888)
     clock.advance(hours=5)
-    assert await service.activate_due(88888) is not None
-    clock.advance(minutes=31)
+    challenge = await service.activate_due(88888)
+    assert challenge is not None
+    clock.advance(hours=2)
 
-    assert await service.expire_due() == [
-        {"telegram_id": 88888, "message_id": None}
-    ]
+    assert await service.expire_due() == []
     state = await database.fetch_one(
-        "SELECT task_status FROM captcha_state WHERE telegram_id = ?", (88888,)
+        "SELECT task_status, task_message_id FROM captcha_state WHERE telegram_id = ?",
+        (88888,),
     )
-    assert state["task_status"] == "waiting"
+    assert state["task_status"] == "active"
+    assert state["task_message_id"] is None
+    assert await service.due_user_ids() == [88888]
+    assert await service.activate_due(88888) == challenge
+
+    await service.set_task_message_id(
+        88888, 123, challenge_number=challenge[0], task_expires_at=challenge[1]
+    )
+    clock.advance(minutes=29)
+    assert await service.expire_due() == []
+    clock.advance(minutes=1)
+    assert await service.expire_due() == [
+        {"telegram_id": 88888, "message_id": 123}
+    ]
 
 
 @pytest.mark.asyncio
@@ -260,6 +277,10 @@ async def test_expire_due_does_not_close_replacement_challenge(database, monkeyp
     clock.advance(hours=5)
     old_challenge = await service.activate_due(77777)
     assert old_challenge is not None
+    await service.set_task_message_id(
+        77777, 777, challenge_number=old_challenge[0],
+        task_expires_at=old_challenge[1],
+    )
     clock.advance(minutes=31)
 
     original_close = service._close_task
@@ -282,7 +303,7 @@ async def test_expire_due_does_not_close_replacement_challenge(database, monkeyp
                 """UPDATE captcha_state SET challenge_number = 42,
                    task_expires_at = ?, task_message_id = NULL
                    WHERE telegram_id = ? AND task_status = 'active'""",
-                (future_expiry, 77777),
+                (future_expiry, clock().isoformat(), 77777),
             )
         return await original_close(
             connection,
