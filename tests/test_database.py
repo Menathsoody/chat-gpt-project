@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 import aiosqlite
 import pytest
 
-from tg_system.core.database import Database, _MIGRATIONS
+from tg_system.core.database import _MIGRATIONS, Database
 
 
 @pytest.mark.asyncio
