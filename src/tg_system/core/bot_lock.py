@@ -41,7 +41,11 @@ class BotInstanceLock:
         if self._file is not None:
             return True
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        handle = self.path.open("a+b")
+        lock_flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        if os.name == "nt":
+            lock_flags |= getattr(os, "O_BINARY", 0)
+        descriptor = os.open(self.path, lock_flags, 0o600)
+        handle = os.fdopen(descriptor, "r+b")
         try:
             handle.seek(0, os.SEEK_END)
             if handle.tell() == 0:
@@ -74,11 +78,11 @@ class BotInstanceLock:
         self._file = handle
         try:
             metadata = f"{os.getpid()} {time.time():.6f}"
-            descriptor = os.open(
-                self.owner_path,
-                os.O_CREAT | os.O_TRUNC | os.O_WRONLY,
-                0o600,
+            owner_flags = (
+                os.O_CREAT | os.O_TRUNC | os.O_WRONLY
+                | getattr(os, "O_NOFOLLOW", 0)
             )
+            descriptor = os.open(self.owner_path, owner_flags, 0o600)
             with os.fdopen(descriptor, "w", encoding="ascii") as owner_file:
                 owner_file.write(metadata)
                 owner_file.flush()
