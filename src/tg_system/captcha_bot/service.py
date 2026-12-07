@@ -142,7 +142,19 @@ class CaptchaService:
                 telegram_id, challenge_number, task_expires_at,
             ),
         )
-        return changed == 1
+        if changed == 1:
+            return True
+
+        # A commit may succeed even if the caller observes a transient error.
+        # Treat the same already-persisted Telegram message ID as success.
+        existing = await self._database.fetch_one(
+            """SELECT 1 FROM captcha_state
+               WHERE telegram_id = ? AND task_status = 'active'
+                 AND challenge_number = ? AND task_message_id = ?
+                 AND task_delivered_at IS NOT NULL""",
+            (telegram_id, challenge_number, message_id),
+        )
+        return existing is not None
 
     async def answer(self, telegram_id: int, raw_answer: str) -> dict[str, object]:
         """Apply an answer once, including expiry and score update atomically."""
