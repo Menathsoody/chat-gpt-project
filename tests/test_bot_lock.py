@@ -116,6 +116,6 @@ def test_lock_records_owner_pid_and_start_time(tmp_path):
 
 def test_lock_metadata_is_unavailable_without_a_valid_owner_record(tmp_path):
     lock = BotInstanceLock(tmp_path / "shared.sqlite3", "captcha")
-    lock.path.parent.mkdir(parents=True, exist_ok=True)
-    lock.path.write_text("invalid", encoding="ascii")
+    lock.owner_path.parent.mkdir(parents=True, exist_ok=True)
+    lock.owner_path.write_text("invalid", encoding="ascii")
     assert lock.read_owner_metadata() is None
