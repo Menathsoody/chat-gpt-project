@@ -287,3 +287,16 @@ async def test_definitive_telegram_rejection_is_marked_failed_not_uncertain():
     assert len(service.failed) == 1
     assert service.failed[0][0:2] == (61, 42)
     assert service.uncertain == []
+
+
+@pytest.mark.asyncio
+async def test_anonymous_send_pacer_prunes_expired_chat_metadata() -> None:
+    pacer = _SendPacer(interval_seconds=0, per_chat_interval_seconds=10)
+    now = asyncio.get_running_loop().time()
+    pacer._next_chat_send_at = {chat_id: now - 1 for chat_id in range(300)}
+    pacer._calls = 255
+
+    await pacer.wait_turn(99999)
+
+    assert len(pacer._next_chat_send_at) == 1
+    assert 99999 in pacer._next_chat_send_at
