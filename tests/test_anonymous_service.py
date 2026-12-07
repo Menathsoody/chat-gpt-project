@@ -135,11 +135,13 @@ async def test_anonymous_rejects_text_over_telegram_utf16_limit(database):
 
 @pytest.mark.asyncio
 async def test_rate_limit_clock_is_read_after_waiting_for_sqlite_lock(
-    database, tmp_path, monkeypatch
+    database, monkeypatch
 ):
     second = Database(database.path, busy_timeout_ms=5000)
     await second.open()
     clock = Clock()
+    first_transaction = None
+    transaction_open = False
     try:
         access = AccessService(second)
         await access.add_to_whitelist(90909, ("anonymous",))
@@ -152,6 +154,7 @@ async def test_rate_limit_clock_is_read_after_waiting_for_sqlite_lock(
 
         first_transaction = database.transaction()
         await first_transaction.__aenter__()
+        transaction_open = True
         begin_started = asyncio.Event()
         original_execute = second._connection.execute
 
@@ -165,8 +168,11 @@ async def test_rate_limit_clock_is_read_after_waiting_for_sqlite_lock(
         await asyncio.wait_for(begin_started.wait(), timeout=1)
         clock.advance(minutes=2)
         await first_transaction.__aexit__(None, None, None)
+        transaction_open = False
 
         result = await asyncio.wait_for(task, timeout=2)
         assert result["status"] == "accepted"
     finally:
+        if transaction_open and first_transaction is not None:
+            await first_transaction.__aexit__(None, None, None)
         await second.close()
