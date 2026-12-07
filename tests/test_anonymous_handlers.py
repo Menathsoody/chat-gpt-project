@@ -93,7 +93,7 @@ async def test_anonymous_send_retries_explicit_telegram_rate_limit(monkeypatch) 
     bot = RetryBot()
 
     sent = await _send_message_with_rate_limit_retry(
-        bot, 456, "hello", reply_to_message_id=None, pacer=_SendPacer(0)
+        bot, 456, "hello", reply_to_message_id=None, pacer=_SendPacer(0, 0)
     )
 
     assert bot.calls == 2
@@ -168,3 +168,30 @@ async def test_anonymous_send_pacer_spaces_concurrent_requests() -> None:
     assert len(started) == 3
     assert started[1] - started[0] >= 0.08
     assert started[2] - started[1] >= 0.08
+
+@pytest.mark.asyncio
+async def test_anonymous_pacer_enforces_per_chat_interval():
+    pacer = _SendPacer(interval_seconds=0, per_chat_interval_seconds=0.08)
+    loop = asyncio.get_running_loop()
+    started: list[float] = []
+
+    async def acquire():
+        await pacer.wait_turn(chat_id=101)
+        started.append(loop.time())
+
+    await asyncio.gather(acquire(), acquire())
+    assert len(started) == 2
+    assert started[1] - started[0] >= 0.06
+
+
+@pytest.mark.asyncio
+async def test_one_chat_wait_does_not_block_another_chat():
+    pacer = _SendPacer(interval_seconds=0, per_chat_interval_seconds=1)
+    await pacer.wait_turn(chat_id=101)
+    waiting = asyncio.create_task(pacer.wait_turn(chat_id=101))
+    await asyncio.sleep(0)
+
+    await asyncio.wait_for(pacer.wait_turn(chat_id=202), timeout=0.05)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
