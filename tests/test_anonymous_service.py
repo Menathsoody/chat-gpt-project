@@ -231,3 +231,42 @@ async def test_definitive_telegram_rejection_closes_outbox_job_as_failed(databas
     assert row["status"] == "failed"
     assert row["last_error"] == "TelegramForbiddenError"
     assert await service.pending_deliveries() == []
+
+
+@pytest.mark.asyncio
+async def test_pending_delivery_is_cancelled_after_recipient_is_removed_from_whitelist(
+    database,
+):
+    service = await add_participants(database, 101, 202)
+    result = await service.prepare_message(101, "must not reach removed user")
+    message_id = int(result["message_id"])
+    access = AccessService(database)
+    assert await access.remove_from_whitelist(202, "anonymous")
+
+    assert not await service.mark_delivery_sending(message_id, 202)
+
+    row = await database.fetch_one(
+        """SELECT status, last_error FROM anonymous_delivery_outbox
+           WHERE message_id = ? AND recipient_telegram_id = ?""",
+        (message_id, 202),
+    )
+    assert row["status"] == "failed"
+    assert row["last_error"] == "Recipient is no longer eligible"
+    assert await service.pending_deliveries() == []
+
+
+@pytest.mark.asyncio
+async def test_pending_delivery_is_cancelled_after_recipient_is_blocked(database):
+    service = await add_participants(database, 101, 202)
+    result = await service.prepare_message(101, "must not reach blocked user")
+    message_id = int(result["message_id"])
+    await AccessService(database).set_block(202, "anonymous", "admin block")
+
+    assert not await service.mark_delivery_sending(message_id, 202)
+
+    row = await database.fetch_one(
+        """SELECT status FROM anonymous_delivery_outbox
+           WHERE message_id = ? AND recipient_telegram_id = ?""",
+        (message_id, 202),
+    )
+    assert row["status"] == "failed"
