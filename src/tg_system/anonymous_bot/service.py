@@ -203,15 +203,60 @@ class AnonymousService:
         )
 
     async def mark_delivery_sending(self, message_id: int, recipient_id: int) -> bool:
-        """Atomically claim a pending job before making the external Telegram call."""
-        changed = await self._database.execute(
-            """UPDATE anonymous_delivery_outbox
-               SET status = 'sending', attempts = attempts + 1,
-                   last_error = NULL, updated_at = ?
-               WHERE message_id = ? AND recipient_telegram_id = ? AND status = 'pending'""",
-            (self._iso(self._now()), message_id, recipient_id),
-        )
-        return changed == 1
+        """Claim a job only while the recipient is still eligible for Anonymous."""
+        now_text = self._iso(self._now())
+        async with self._database.transaction() as connection:
+            cursor = await connection.execute(
+                """UPDATE anonymous_delivery_outbox AS o
+                   SET status = 'sending', attempts = attempts + 1,
+                       last_error = NULL, updated_at = ?
+                   WHERE o.message_id = ? AND o.recipient_telegram_id = ?
+                     AND o.status = 'pending'
+                     AND EXISTS (
+                       SELECT 1 FROM anonymous_participants AS p
+                       JOIN whitelist_entries AS w
+                         ON w.telegram_id = p.telegram_id AND w.bot_name = 'anonymous'
+                       WHERE p.telegram_id = o.recipient_telegram_id AND p.is_active = 1
+                     )
+                     AND NOT EXISTS (
+                       SELECT 1 FROM user_blocks AS b
+                       WHERE b.telegram_id = o.recipient_telegram_id
+                         AND (b.bot_name IS NULL OR b.bot_name = 'anonymous')
+                         AND (b.expires_at IS NULL OR b.expires_at > ?)
+                     )""",
+                (now_text, message_id, recipient_id, now_text),
+            )
+            claimed = cursor.rowcount == 1
+            await cursor.close()
+            if claimed:
+                return True
+
+            # A queued message may outlive an Admin whitelist removal or block.
+            # Close that job instead of delivering to a now-ineligible recipient.
+            await connection.execute(
+                """UPDATE anonymous_delivery_outbox AS o
+                   SET status = 'failed',
+                       last_error = 'Recipient is no longer eligible',
+                       updated_at = ?
+                   WHERE o.message_id = ? AND o.recipient_telegram_id = ?
+                     AND o.status = 'pending'
+                     AND (
+                       NOT EXISTS (
+                         SELECT 1 FROM anonymous_participants AS p
+                         JOIN whitelist_entries AS w
+                           ON w.telegram_id = p.telegram_id AND w.bot_name = 'anonymous'
+                         WHERE p.telegram_id = o.recipient_telegram_id AND p.is_active = 1
+                       )
+                       OR EXISTS (
+                         SELECT 1 FROM user_blocks AS b
+                         WHERE b.telegram_id = o.recipient_telegram_id
+                           AND (b.bot_name IS NULL OR b.bot_name = 'anonymous')
+                           AND (b.expires_at IS NULL OR b.expires_at > ?)
+                       )
+                     )""",
+                (now_text, message_id, recipient_id, now_text),
+            )
+            return False
 
     async def mark_delivery_uncertain(
         self,
