@@ -14,6 +14,7 @@ from tg_system.admin_bot.monitor import SystemMonitor
 from tg_system.core.access import WHITELISTED_BOTS, AccessService
 from tg_system.core.bot_lock import BotInstanceLock
 from tg_system.core.database import Database
+from tg_system.core.telegram_text import split_telegram_text, telegram_text_length
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 
 BOT_NAMES = ("companion", "anonymous", "captcha")
@@ -406,19 +407,22 @@ def build_router(
         ]
         current = ""
         for row in rows:
+            body_chunks = split_telegram_text(str(row["text"]), 3000)
+            body = body_chunks[0] + ("…" if len(body_chunks) > 1 else "")
             item = (
                 f"#{row['id']} | автор: {row['author_telegram_id']} | {row['created_at']}\n"
-                f"{str(row['text'])[:3000]}\n"
+                f"{body}\n"
                 f"Ответ на внутреннее сообщение: {row['reply_to_message_id'] or 'нет'}\n\n"
             )
-            if current and len(current) + len(item) > 3500:
+            if current and telegram_text_length(current) + telegram_text_length(item) > 3500:
                 chunks.append(current)
                 current = ""
             current += item
         if current:
             chunks.append(current)
         for chunk in chunks:
-            await message.answer(chunk)
+            for safe_chunk in split_telegram_text(chunk, 3500):
+                await message.answer(safe_chunk)
 
     @router.message(Command("stats"), owner_filter)
     async def stats(message: Message, command: CommandObject) -> None:
