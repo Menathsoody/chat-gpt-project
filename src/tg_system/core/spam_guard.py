@@ -49,12 +49,13 @@ class SpamGuard:
             cutoff_text = (now - self._window).isoformat()
             expires_text = (now + self._block_duration).isoformat()
 
+            protected_bot_names = tuple(sorted(PROTECTED_BOTS))
             cursor = await connection.execute(
                 """SELECT 1 FROM user_blocks
-                   WHERE telegram_id = ? AND bot_name = ? AND reason = ?
-                     AND (expires_at IS NULL OR expires_at > ?)
+                   WHERE telegram_id = ? AND bot_name IN (?, ?)
+                     AND reason = ? AND (expires_at IS NULL OR expires_at > ?)
                    LIMIT 1""",
-                (telegram_id, bot_name, SPAM_BLOCK_REASON, now_text),
+                (telegram_id, *protected_bot_names, SPAM_BLOCK_REASON, now_text),
             )
             spam_blocked = await cursor.fetchone() is not None
             await cursor.close()
