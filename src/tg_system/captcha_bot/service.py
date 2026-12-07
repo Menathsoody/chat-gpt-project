@@ -320,7 +320,8 @@ class CaptchaService:
     ) -> bool:
         query = """UPDATE captcha_state SET task_status = 'waiting', next_task_at = ?,
                    challenge_number = NULL, task_expires_at = NULL, task_message_id = NULL,
-                   task_delivered_at = NULL, updated_at = ? WHERE telegram_id = ? AND task_status = 'active'"""
+                   task_delivered_at = NULL, updated_at = ?
+                   WHERE telegram_id = ? AND task_status = 'active'"""
         parameters: tuple[object, ...] = (next_at, self._iso(now), telegram_id)
         if expected_expiry is not None:
             query += " AND task_expires_at = ? AND task_expires_at <= ?"
