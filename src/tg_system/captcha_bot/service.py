@@ -51,7 +51,7 @@ class CaptchaService:
                    (s.task_status = 'waiting' AND s.next_task_at <= ?)
                    OR
                    (s.task_status = 'active' AND s.task_message_id IS NULL
-                    AND s.task_expires_at > ? AND s.next_task_at <= ?)
+                    AND s.next_task_at <= ?)
                )
                  AND NOT EXISTS (
                    SELECT 1 FROM user_blocks AS b
@@ -177,7 +177,8 @@ class CaptchaService:
 
             message_id = row["task_message_id"]
             expiry = datetime.fromisoformat(str(row["task_expires_at"]))
-            if expiry <= now:
+            if row["task_delivered_at"] is not None and expiry <= now:
+                next_at = self._iso(now + self._interval())
                 await self._close_task(connection, telegram_id, next_at, now)
                 return {"status": "expired", "message_id": message_id}
 
@@ -306,7 +307,7 @@ class CaptchaService:
     ) -> bool:
         query = """UPDATE captcha_state SET task_status = 'waiting', next_task_at = ?,
                    challenge_number = NULL, task_expires_at = NULL, task_message_id = NULL,
-                   updated_at = ? WHERE telegram_id = ? AND task_status = 'active'"""
+                   task_delivered_at = NULL, updated_at = ? WHERE telegram_id = ? AND task_status = 'active'"""
         parameters: tuple[object, ...] = (next_at, self._iso(now), telegram_id)
         if expected_expiry is not None:
             query += " AND task_expires_at = ? AND task_expires_at <= ?"
