@@ -60,7 +60,7 @@ class CaptchaService:
                      AND (b.expires_at IS NULL OR b.expires_at > ?)
                  )
                ORDER BY COALESCE(s.task_expires_at, s.next_task_at) LIMIT ?""",
-            (now, now, now, now, limit),
+            (now, now, now, limit),
         )
         return [int(row["telegram_id"]) for row in rows]
 
@@ -75,15 +75,14 @@ class CaptchaService:
                    JOIN whitelist_entries AS w
                      ON w.telegram_id = s.telegram_id AND w.bot_name = 'captcha'
                    WHERE s.telegram_id = ? AND s.task_status = 'active'
-                     AND s.task_message_id IS NULL AND s.task_expires_at > ?
-                     AND s.next_task_at <= ?
+                     AND s.task_message_id IS NULL AND s.next_task_at <= ?
                      AND NOT EXISTS (
                        SELECT 1 FROM user_blocks AS b
                        WHERE b.telegram_id = s.telegram_id
                          AND (b.bot_name IS NULL OR b.bot_name = 'captcha')
                          AND (b.expires_at IS NULL OR b.expires_at > ?)
                      )""",
-                (telegram_id, now_text, now_text, now_text),
+                (telegram_id, now_text, now_text),
             )
             pending = await cursor.fetchone()
             await cursor.close()
@@ -98,7 +97,7 @@ class CaptchaService:
             cursor = await connection.execute(
                 """UPDATE captcha_state
                    SET task_status = 'active', challenge_number = ?,
-                       task_expires_at = ?, task_message_id = NULL, updated_at = ?
+                       task_expires_at = ?, task_message_id = NULL,\n                       task_delivered_at = NULL, updated_at = ?
                    WHERE telegram_id = ? AND task_status = 'waiting'
                      AND next_task_at <= ?
                      AND EXISTS (
@@ -127,14 +126,19 @@ class CaptchaService:
         task_expires_at: str,
     ) -> bool:
         """Persist delivery only if the same challenge is still active."""
+        now = self._now()
+        delivered_at = self._iso(now)
+        expires_at = self._iso(now + timedelta(minutes=30))
         changed = await self._database.execute(
-            """UPDATE captcha_state SET task_message_id = ?, updated_at = ?
+            """UPDATE captcha_state
+               SET task_message_id = ?, task_delivered_at = ?,
+                   task_expires_at = ?, updated_at = ?
                WHERE telegram_id = ? AND task_status = 'active'
                  AND challenge_number = ? AND task_expires_at = ?
                  AND task_message_id IS NULL""",
             (
-                message_id, self._iso(self._now()), telegram_id,
-                challenge_number, task_expires_at,
+                message_id, delivered_at, expires_at, delivered_at,
+                telegram_id, challenge_number, task_expires_at,
             ),
         )
         return changed == 1
@@ -184,6 +188,7 @@ class CaptchaService:
             if parsed != row["challenge_number"]:
                 return {"status": "incorrect", "message_id": message_id}
 
+            next_at = self._iso(now + self._interval())
             await connection.execute(
                 """INSERT INTO captcha_scores (telegram_id, points, updated_at)
                    VALUES (?, 1, ?)
@@ -231,7 +236,7 @@ class CaptchaService:
                                 AND (b.expires_at IS NULL OR b.expires_at > ?)
                           ) THEN 1 ELSE 0 END AS can_notify
                    FROM captcha_state AS s
-                   WHERE s.task_status = 'active' AND s.task_expires_at <= ?
+                   WHERE s.task_status = 'active' AND s.task_delivered_at IS NOT NULL\n                     AND s.task_expires_at <= ?
                    ORDER BY s.task_expires_at, s.telegram_id LIMIT ?""",
                 (now_text, now_text, limit),
             )
