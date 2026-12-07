@@ -494,7 +494,7 @@ def build_router(
                 f"начало: {row['started_at']} | {state} | "
                 f"длительность: {_format_duration(int(row['duration_seconds']))}"
             )
-        for chunk in split_telegram_text("\\n".join(lines), limit=3500):
+        for chunk in split_telegram_text("\n".join(lines), limit=3500):
             await message.answer(chunk)
 
     @router.message(Command("anonymous_logs"), owner_filter)
