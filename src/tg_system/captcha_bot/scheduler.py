@@ -159,8 +159,8 @@ async def run_scheduler(bot: Bot, service: CaptchaService, interval: float = 5.0
                         task_expires_at=expires_at,
                     )
                 except Exception:
-                    # Telegram accepted the message. Do not invalidate the challenge:
-                    # retrying the same number is safer than silently replacing it.
+                    # Telegram confirmed the send. Keep its message ID in memory and
+                    # retry only the SQLite write; never send another Telegram copy.
                     pending_persistence[telegram_id] = (
                         number,
                         expires_at,
