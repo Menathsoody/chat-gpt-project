@@ -126,7 +126,7 @@ async def test_manually_blocked_user_does_not_accumulate_spam_events(database) -
 async def test_spam_guard_explicitly_rejects_captcha(database) -> None:
     guard = SpamGuard(database)
 
-    with pytest.raises(ValueError, match="only for Companion and Anonymous"):
+    with pytest.raises(ValueError, match="Spam guard is not enabled for this bot"):
         await guard.check(50505, "captcha")
 
 
