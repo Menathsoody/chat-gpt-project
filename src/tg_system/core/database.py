@@ -441,7 +441,26 @@ class Database:
         """Run statements atomically; use the yielded connection only in this block."""
         async with self._lock:
             connection = self._require_connection()
-            await connection.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = await connection.execute("BEGIN IMMEDIATE")
+                await cursor.close()
+            except BaseException:
+                # aiosqlite may still execute a queued BEGIN after its awaiting
+                # task is cancelled. Queue ROLLBACK behind it so the shared
+                # connection cannot be left in an unexpected transaction.
+                try:
+                    rollback_task = asyncio.create_task(connection.rollback())
+                    await asyncio.shield(rollback_task)
+                except sqlite3.OperationalError as rollback_error:
+                    if "no transaction is active" not in str(rollback_error).lower():
+                        logger.exception(
+                            "Could not roll back failed SQLite transaction start"
+                        )
+                except Exception:
+                    logger.exception(
+                        "Could not roll back failed SQLite transaction start"
+                    )
+                raise
             try:
                 yield connection
             except BaseException:
