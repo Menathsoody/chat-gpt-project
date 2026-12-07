@@ -75,7 +75,7 @@ Required environment variables:
 - `TG_SYSTEM_OWNER_TELEGRAM_ID`
 
 Available commands include process control, whitelist management for Anonymous/CAPTCHA,
-global and per-bot blocks, CAPTCHA scores, activity statistics, host metrics, and
+global and per-bot blocks, CAPTCHA scores, aggregate and per-user activity history (`/activity`), host metrics, and
 verified SQLite backup creation and offline restore.
 
 The Admin Bot must be started separately from the Supervisor:
@@ -112,9 +112,9 @@ python -m tg_system.anonymous_bot
 
 Владелец добавляет участника в whitelist командой Admin Bot `/add anonymous <telegram_id>`. Участник должен самостоятельно открыть Anonymous Bot и выполнить `/start`, после чего может отправлять обычные текстовые сообщения. Каждое сообщение рассылается другим активным участникам, но не автору. Серверная SQLite-транзакция ограничивает отправку одним сообщением в минуту. Исходящие копии ограничены 20 отправками в секунду глобально и интервалом не менее 1,05 секунды на одного получателя. Это защищает от Telegram rate limits, но при одновременной максимальной активности большого числа участников доставка может задерживаться; политика ограниченной очереди и отказа при перегрузке ещё требует отдельного согласования.
 
-Ответы через Telegram Reply сопоставляются с внутренними сообщениями по сохранённой паре «получатель + Telegram message_id». Для каждого получателя используется именно его собственный ID копии исходного сообщения; если копии нет, бот не создаёт ложную reply-связь. Каждая отправка сначала атомарно записывается в SQLite outbox со статусом `pending`, затем перед сетевым запросом переводится в `sending`; успешная отправка и Reply-связь фиксируются одной транзакцией как `sent`. После перезапуска бот автоматически продолжает только `pending`-задания. Задания, оставшиеся в `sending` после аварии, переводятся в `uncertain` и не отправляются повторно автоматически, чтобы не создавать дубликаты. Если Telegram вернул message_id, но запись связи временно не удалась, бот сохраняет известный ID в outbox и пытается восстановить Reply-связь при следующем запуске. Ошибка доставки одному участнику не останавливает отправку остальным.
+Ответы через Telegram Reply сопоставляются с внутренними сообщениями по сохранённой паре «получатель + Telegram message_id». Для каждого получателя используется именно его собственный ID копии исходного сообщения; если копии нет, бот не создаёт ложную reply-связь. Каждая отправка сначала атомарно записывается в SQLite outbox со статусом `pending`, затем перед сетевым запросом переводится в `sending`; успешная отправка и Reply-связь фиксируются одной транзакцией как `sent`. Перед каждой отправкой право получателя повторно проверяется по текущему whitelist и блокировкам; удалённые или заблокированные участники не получают оставшиеся в очереди копии. После перезапуска бот автоматически продолжает только `pending`-задания. Задания, оставшиеся в `sending` после аварии, переводятся в `uncertain` и не отправляются повторно автоматически, чтобы не создавать дубликаты. Однозначные Telegram-отказы записываются как `failed`. Если Telegram вернул message_id, но запись связи временно не удалась, бот сохраняет известный ID в outbox и пытается восстановить Reply-связь при следующем запуске. Ошибка доставки одному участнику не останавливает отправку остальным.
 
-Владелец может просматривать административные записи (Telegram ID автора и текст) через Admin Bot: `/anonymous_logs [1..100]`. Между участниками автор остаётся анонимным. На этом этапе поддерживаются текстовые сообщения; медиа и вложения не пересылаются.
+Владелец может просматривать административные записи (Telegram ID автора, текст и сводку доставки по статусам) через Admin Bot: `/anonymous_logs [1..100]`. Неопределённые и неудачные доставки видны владельцу, но автоматически не переотправляются. Между участниками автор остаётся анонимным. На этом этапе поддерживаются текстовые сообщения; медиа и вложения не пересылаются.
 
 ### Global anti-spam
 
@@ -140,7 +140,7 @@ docker compose up -d
 docker compose logs -f
 ```
 
-The Admin container receives only its own Telegram token and the settings it needs. Supervisor receives the worker configuration, then builds each child environment from an allowlist: shared database/logging settings, that bot's own `TG_SYSTEM_*` settings, required OS variables, and selected proxy/certificate/GPU runtime variables. Unrelated host secrets such as cloud or API keys are not inherited. Managed children also disable dotenv reload, preventing them from reading sibling bots' secrets from the shared local `.env` file.
+The Admin container receives only its own Telegram token and the settings it needs. Supervisor receives the worker configuration (including values loaded from the local `.env` by Pydantic), then builds each child environment from an allowlist: shared database/logging settings, that bot's own `TG_SYSTEM_*` settings, required OS variables, and selected proxy/certificate/GPU runtime variables. Unrelated host secrets such as cloud or API keys are not inherited. Managed children also disable dotenv reload, preventing them from reading sibling bots' secrets from the shared local `.env` file.
 
 The stack starts Admin Bot and Supervisor. Start the user-facing bots from the owner-only Admin Bot using `/startbot companion`, `/startbot anonymous`, or `/startbot captcha`. They can be stopped and restarted independently. A supervisor restart stops its child processes; after the stack returns, start the required bots again from Admin Bot.
 
