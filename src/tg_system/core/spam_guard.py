@@ -37,7 +37,7 @@ class SpamGuard:
         self._block_duration = block_duration
 
     async def check(self, telegram_id: int, bot_name: str) -> SpamStatus:
-        """Count an incoming user's message and block both protected bots at threshold."""
+        """Count an incoming message and block every protected bot at threshold."""
         if isinstance(telegram_id, bool) or telegram_id <= 0:
             raise ValueError("telegram_id must be a positive integer")
         if bot_name not in PROTECTED_BOTS:

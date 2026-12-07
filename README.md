@@ -6,7 +6,7 @@
 
 ## Текущее состояние
 
-Созданы общая конфигурация, логирование, SQLite-слой с миграциями, Process Supervisor, Admin Bot, CAPTCHA Challenge Bot, Anonymous Bot и базовая реализация AI Companion. **Blackjack Bot добавлен в базовой версии**: одиночная игра против 1 или 3 ИИ-соперников, сохранение партии, предметы и управление через Supervisor. Четыре события и их эффекты пока не реализованы и требуют уточнения.
+Созданы общая конфигурация, логирование, SQLite-слой с миграциями, Process Supervisor, Admin Bot, CAPTCHA Challenge Bot, Anonymous Bot и базовая реализация AI Companion. **Blackjack Bot добавлен в базовой версии**: одиночная игра против 1 или 3 ИИ-соперников, сохранение партии, предметы и управление через Supervisor. События выбираются раз в четыре раунда и действуют один раунд. Названия «Игра до 17», «Открытые карты», «Двойная цена» и «Три карты» зафиксированы; точный эффект «Двойной цены» пока уточняется, поэтому система событий пока отключена.
 
 ## Установка
 
@@ -93,7 +93,7 @@ The queue provides **at-least-once execution**, not exactly-once execution. Supe
 
 Blackjack запускается отдельно и не использует whitelist. Добавь токен в `.env` как `TG_SYSTEM_BLACKJACK_BOT_TOKEN`. Запустить через Admin Bot: `/startbot blackjack`; остановить: `/stopbot blackjack`. Игрок начинает через `/newgame` (три ИИ-соперника по умолчанию) или `/newgame 1`; продолжить сохранённую игру — `/resume`. Игровое состояние сохраняется в SQLite.
 
-В текущей базовой версии реализованы карты, раунды, фишки, предметы и восстановление игры. Четыре раундовых события пока отключены: их полный набор и эффекты не были согласованы, поэтому они не подменены придуманными правилами.
+В текущей базовой версии реализованы карты, раунды, фишки, предметы и восстановление игры. Система событий пока отключена до уточнения эффекта «Двойной цены». Известные события: «Игра до 17» (цель 17), «Открытые карты» (карты видны всем), «Три карты» (по три стартовые карты).
 
 ## CAPTCHA Challenge Bot
 
@@ -124,7 +124,7 @@ python -m tg_system.anonymous_bot
 
 ### Global anti-spam
 
-Companion and Anonymous share one anti-spam counter across both bots: 10 incoming messages within a rolling 2-second window create a 30-minute block for both Companion and Anonymous. The check includes commands and unsupported message types. Anonymous also keeps its separate one-message-per-minute sending limit. CAPTCHA is deliberately excluded from this anti-spam guard: users may make unlimited attempts during an active 30-minute challenge. The anti-spam event table stores only the recent rolling window and is cleaned as new messages arrive.
+Companion, Anonymous and Blackjack share one anti-spam counter: 10 incoming messages within a rolling 2-second window create a 30-minute block for all three bots. The check includes commands and unsupported message types. Anonymous also keeps its separate one-message-per-minute sending limit. CAPTCHA is deliberately excluded from this anti-spam guard: users may make unlimited attempts during an active 30-minute challenge. The anti-spam event table stores only the recent rolling window and is cleaned as new messages arrive.
 
 Supervisor запускает процесс командой `/startbot anonymous`, если задан `TG_SYSTEM_ANONYMOUS_BOT_TOKEN`.
 
