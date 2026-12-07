@@ -179,6 +179,8 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         """UPDATE captcha_state SET delivery_state = CASE
             WHEN task_status = 'active' AND task_message_id IS NOT NULL
                 THEN 'delivered'
+            WHEN task_status = 'active'
+                THEN 'uncertain'
             ELSE 'pending'
         END""",
     )),
