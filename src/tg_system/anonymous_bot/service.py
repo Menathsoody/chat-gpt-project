@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from tg_system.core.access import AccessService
 from tg_system.core.database import Database
+from tg_system.core.telegram_text import telegram_text_length
 
 
 class AnonymousService:
@@ -50,7 +51,7 @@ class AnonymousService:
         clean_text = text.strip()
         if not clean_text:
             return {"status": "empty"}
-        if len(clean_text) > 4096:
+        if telegram_text_length(clean_text) > 4096:
             return {"status": "too_long"}
 
         now = self._now()
