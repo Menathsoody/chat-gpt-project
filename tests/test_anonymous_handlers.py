@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from aiogram.exceptions import TelegramRetryAfter
+from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 from aiogram.methods import SendMessage
 
 from tg_system.anonymous_bot.handlers import (
@@ -19,7 +19,7 @@ class FlakyAnonymousService:
     def __init__(self, failures: int) -> None:
         self.failures = failures
         self.calls: list[tuple[int, int, int]] = []
-        self.uncertain: list[tuple[int, int, str, int | None]] = []
+        self.uncertain: list[tuple[int, int, str, int | None]] = []\n        self.failed: list[tuple[int, int, str]] = []
 
     async def mark_delivery_sending(self, message_id: int, recipient_id: int) -> bool:
         return True
@@ -29,6 +29,11 @@ class FlakyAnonymousService:
         *, telegram_message_id: int | None = None
     ) -> None:
         self.uncertain.append((message_id, recipient_id, error, telegram_message_id))
+
+    async def mark_delivery_failed(
+        self, message_id: int, recipient_id: int, error: str
+    ) -> None:
+        self.failed.append((message_id, recipient_id, error))
 
     async def record_delivery(
         self, message_id: int, recipient_id: int, telegram_message_id: int
@@ -260,3 +265,24 @@ async def test_delivery_saves_known_message_id_as_uncertain_if_mapping_retries_f
     assert mapping_failed
     assert service.uncertain[0][0:2] == (51, 52)
     assert service.uncertain[0][3] == 4321
+
+
+@pytest.mark.asyncio
+async def test_definitive_telegram_rejection_is_marked_failed_not_uncertain():
+    service = FlakyAnonymousService(failures=0)
+    method = SendMessage(chat_id=42, text="hello")
+    error = TelegramForbiddenError(method=method, message="bot was blocked by the user")
+
+    class ForbiddenBot:
+        async def send_message(self, *_args, **_kwargs):
+            raise error
+
+    delivered, mapping_failed = await _deliver_to_recipient(
+        ForbiddenBot(), service, 61, 42, "hello", None, _SendPacer(0, 0)
+    )
+
+    assert not delivered
+    assert not mapping_failed
+    assert len(service.failed) == 1
+    assert service.failed[0][0:2] == (61, 42)
+    assert service.uncertain == []
