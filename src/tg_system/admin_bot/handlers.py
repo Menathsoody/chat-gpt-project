@@ -635,11 +635,11 @@ def build_router(
         ]
         if data["cpu_temperature"]:
             lines.append(
-                f"Температура CPU/датчиков (макс.): "
+                f"Максимальная температура доступного датчика: "
                 f"{data['cpu_temperature']['available_max_c']:.1f} °C"
             )
         else:
-            lines.append("Температура CPU: недоступна на этой платформе.")
+            lines.append("Датчики температуры: данные недоступны на этой платформе.")
         if data["gpu"]:
             gpu = data["gpu"]
             lines.append(
