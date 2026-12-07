@@ -58,6 +58,11 @@ class CriticalMetricAlerts:
                 self._number(gpu.get("temperature_c")),
                 self._settings.monitor_gpu_temperature_c_threshold, " °C",
             ))
+            metrics.append((
+                "gpu_utilization", "Загрузка GPU",
+                self._number(gpu.get("utilization_percent")),
+                self._settings.monitor_gpu_utilization_percent_threshold, "%",
+            ))
             used = self._number(gpu.get("vram_used_mib"))
             total = self._number(gpu.get("vram_total_mib"))
             vram_percent = (
