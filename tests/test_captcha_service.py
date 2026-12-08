@@ -423,8 +423,10 @@ async def test_retryable_failed_delivery_keeps_same_active_challenge(database):
     assert state["task_message_id"] is None
     assert state["next_task_at"] == "2026-12-06T17:01:00+00:00"
 
-    # A confirmed retryable rejection keeps the same challenge active.
-    assert (await service.answer(91919, "42"))["status"] == "correct"
+    # A retryable failed send is not a delivered challenge and cannot be answered.
+    result = await service.answer(91919, "42")
+    assert result == {"status": "not_delivered", "message_id": None}
+    assert await service.score(91919) == 0
 
 
 @pytest.mark.asyncio
@@ -642,6 +644,9 @@ async def test_pending_delivery_survives_downtime_past_provisional_expiry(databa
 
     retried = await service.activate_due(97979)
     assert retried == challenge
+    # The answer timer still has not started while Telegram delivery is in flight.
+    assert (await service.answer(97979, "42"))["status"] == "not_delivered"
+    assert await service.score(97979) == 0
     assert await service.set_task_message_id(
         97979,
         123456,
@@ -657,3 +662,5 @@ async def test_pending_delivery_survives_downtime_past_provisional_expiry(databa
     assert state["delivery_state"] == "delivered"
     assert state["task_message_id"] == 123456
     assert state["task_expires_at"] == (clock() + timedelta(minutes=30)).isoformat()
+    assert (await service.answer(97979, "42"))["status"] == "correct"
+    assert await service.score(97979) == 1
