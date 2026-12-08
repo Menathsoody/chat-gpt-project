@@ -213,11 +213,12 @@ class CaptchaService:
                 return {"status": "inactive"}
 
             message_id = row["task_message_id"]
+            delivery_state = str(row["delivery_state"])
+            if delivery_state in ("pending", "sending"):
+                return {"status": "not_delivered", "message_id": None}
+
             expiry = datetime.fromisoformat(str(row["task_expires_at"]))
-            if (
-                row["delivery_state"] in ("delivered", "uncertain", "pending")
-                and expiry <= now
-            ):
+            if delivery_state in ("delivered", "uncertain") and expiry <= now:
                 next_at = self._iso(now + self._interval())
                 await self._close_task(connection, telegram_id, next_at, now)
                 return {"status": "expired", "message_id": message_id}
