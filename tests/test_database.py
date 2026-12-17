@@ -346,7 +346,7 @@ async def test_captcha_delivery_migration_backfills_deadline_from_message_delive
                 applied_at TEXT NOT NULL
             )"""
         )
-        for version, statements in _MIGRATIONS[:-1]:
+        for version, statements in _MIGRATIONS[:10]:
             for statement in statements:
                 connection.execute(statement)
             connection.execute(

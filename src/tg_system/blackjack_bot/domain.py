@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import random
+import uuid
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -80,6 +81,7 @@ class Game:
     event_name: str | None = None
     revealed: bool = False
     revision: int = 0
+    session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
     @property
     def human(self) -> Player:
@@ -175,7 +177,10 @@ def _ai_turn(game: Game, opponent: Player) -> None:
         if safe:
             selected = min(
                 safe,
-                key=lambda i: (evaluated[i].total > stop_score, abs(stop_score - evaluated[i].total)),
+                key=lambda i: (
+                    evaluated[i].total > stop_score,
+                    abs(stop_score - evaluated[i].total),
+                ),
             )
         else:
             selected = min(range(2), key=lambda i: evaluated[i].total)

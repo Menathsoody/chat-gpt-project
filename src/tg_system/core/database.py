@@ -245,7 +245,9 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         """CREATE INDEX idx_spam_events_received_at ON spam_events (received_at)""",
         """ALTER TABLE supervisor_child_processes RENAME TO supervisor_child_processes_v12""",
         """CREATE TABLE supervisor_child_processes (
-            process_name TEXT NOT NULL CHECK (process_name IN ('companion', 'anonymous', 'captcha', 'blackjack')),
+            process_name TEXT NOT NULL CHECK (
+                process_name IN ('companion', 'anonymous', 'captcha', 'blackjack')
+            ),
             pid INTEGER NOT NULL CHECK (pid > 0),
             create_time REAL NOT NULL CHECK (create_time > 0),
             updated_at TEXT NOT NULL,
@@ -255,6 +257,22 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
            SELECT process_name, pid, create_time, updated_at FROM supervisor_child_processes_v12""",
         """DROP TABLE supervisor_child_processes_v12""",
         """CREATE INDEX idx_supervisor_child_processes_pid ON supervisor_child_processes (pid)""",
+    )),
+    (14, (
+        """CREATE TABLE companion_processed_updates (
+            update_id INTEGER PRIMARY KEY CHECK (update_id >= 0),
+            telegram_id INTEGER NOT NULL REFERENCES users(telegram_id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL
+        )""",
+        """CREATE INDEX idx_companion_processed_updates_created_at
+            ON companion_processed_updates (created_at)""",
+    )),
+    (15, (
+        """ALTER TABLE companion_processed_updates ADD COLUMN status TEXT NOT NULL
+            DEFAULT 'completed'
+            CHECK (status IN ('processing', 'completed'))""",
+        """CREATE INDEX idx_companion_processed_updates_status_created_at
+            ON companion_processed_updates (status, created_at)""",
     )),
 )
 

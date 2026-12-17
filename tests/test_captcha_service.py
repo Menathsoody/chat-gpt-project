@@ -483,7 +483,7 @@ async def test_permanent_delivery_rejection_can_retry_after_30_minutes(database)
         (92930,),
     )
     assert state["delivery_state"] == "pending"
-    assert state["next_task_at"] == "2026-12-06T18:00:00+00:00"
+    assert state["next_task_at"] == "2026-12-06T17:30:00+00:00"
     assert state["task_expires_at"] == "2026-12-06T18:00:00+00:00"
 
     assert await service.due_user_ids() == []

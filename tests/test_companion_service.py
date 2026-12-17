@@ -250,3 +250,22 @@ async def test_companion_skips_queued_request_cancelled_by_caller(database, tmp_
     assert generated == ["active"]
     assert service._inflight_requests == 0
     await service.close()
+
+
+@pytest.mark.asyncio
+async def test_companion_update_claim_is_idempotent(database):
+    from pathlib import Path
+    service = CompanionService(
+        database, AccessService(database), FakeClient(),
+        system_prompt_path=Path("unused"), model="test-model",
+        context_size=4096, max_output_tokens=128, temperature=0.7,
+        top_p=0.9, queue_maxsize=4, history_scan_limit=100, worker_count=1,
+    )
+    assert await service.claim_update(987654321, 10001) is True
+    assert await service.claim_update(987654321, 10001) is False
+    assert await service.claim_update(987654322, 10002) is True
+    await service.complete_update(987654322)
+    assert await service.claim_update(987654322, 10002) is False
+    assert await service.recover_interrupted_updates() == 1
+    assert await service.claim_update(987654321, 10001) is True
+    assert await service.claim_update(987654322, 10002) is False

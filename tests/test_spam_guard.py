@@ -103,7 +103,7 @@ async def test_concurrent_checks_across_connections_create_one_block(tmp_path, d
             "SELECT bot_name FROM user_blocks WHERE telegram_id = ?",
             (30303,),
         )
-        assert {row["bot_name"] for row in rows} == {"companion", "anonymous"}
+        assert {row["bot_name"] for row in rows} == {"companion", "anonymous", "blackjack"}
     finally:
         await second_database.close()
 
@@ -126,7 +126,7 @@ async def test_manually_blocked_user_does_not_accumulate_spam_events(database) -
 async def test_spam_guard_explicitly_rejects_captcha(database) -> None:
     guard = SpamGuard(database)
 
-    with pytest.raises(ValueError, match="only for Companion and Anonymous"):
+    with pytest.raises(ValueError, match="Spam guard is not enabled for this bot"):
         await guard.check(50505, "captcha")
 
 

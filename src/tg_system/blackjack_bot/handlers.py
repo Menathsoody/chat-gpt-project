@@ -18,8 +18,8 @@ from tg_system.blackjack_bot.domain import (
     hit,
     next_round,
     resolve_round,
-    start_game,
     stand,
+    start_game,
     use_item,
 )
 from tg_system.blackjack_bot.service import BlackjackService
@@ -35,7 +35,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
                 [
                     InlineKeyboardButton(
                         text=f"Взять {card.display()}",
-                        callback_data=f"bj:{game.revision}:card:{index}",
+                        callback_data=f"bj:{game.session_id}:{game.revision}:card:{index}",
                     )
                 ]
                 for index, card in enumerate(game.pending_cards)
@@ -45,7 +45,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
                 [
                     InlineKeyboardButton(
                         text=f"Убрать {card.display()}",
-                        callback_data=f"bj:{game.revision}:card:{index}",
+                        callback_data=f"bj:{game.session_id}:{game.revision}:card:{index}",
                     )
                 ]
                 for index, card in enumerate(game.human.cards)
@@ -55,7 +55,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
                 [
                     InlineKeyboardButton(
                         text=player.name,
-                        callback_data=f"bj:{game.revision}:target:{index}",
+                        callback_data=f"bj:{game.session_id}:{game.revision}:target:{index}",
                     )
                 ]
                 for index, player in enumerate(
@@ -65,8 +65,14 @@ def _keyboard(game) -> InlineKeyboardMarkup:
         else:
             rows = [
                 [
-                    InlineKeyboardButton(text="Взять карту", callback_data=f"bj:{game.revision}:hit"),
-                    InlineKeyboardButton(text="Остановиться", callback_data=f"bj:{game.revision}:stand"),
+                    InlineKeyboardButton(
+                        text="Взять карту",
+                        callback_data=f"bj:{game.session_id}:{game.revision}:hit",
+                    ),
+                    InlineKeyboardButton(
+                        text="Остановиться",
+                        callback_data=f"bj:{game.session_id}:{game.revision}:stand",
+                    ),
                 ]
             ]
             if game.human.inventory:
@@ -74,7 +80,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
                     [
                         InlineKeyboardButton(
                             text=ITEM_LABELS[item],
-                            callback_data=f"bj:{game.revision}:use:{item}",
+                            callback_data=f"bj:{game.session_id}:{game.revision}:use:{item}",
                         )
                         for item in game.human.inventory
                     ]
@@ -84,7 +90,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
             [
                 InlineKeyboardButton(
                     text=ITEM_LABELS[item],
-                    callback_data=f"bj:{game.revision}:item:{item}",
+                    callback_data=f"bj:{game.session_id}:{game.revision}:item:{item}",
                 )
             ]
             for item in game.pending_items
@@ -94,12 +100,17 @@ def _keyboard(game) -> InlineKeyboardMarkup:
             [
                 InlineKeyboardButton(
                     text="Следующий раунд",
-                    callback_data=f"bj:{game.revision}:next",
+                    callback_data=f"bj:{game.session_id}:{game.revision}:next",
                 )
             ]
         ]
     elif game.phase == "finished":
-        rows = [[InlineKeyboardButton(text="Новая игра", callback_data=f"bj:{game.revision}:new")]]
+        rows = [[
+            InlineKeyboardButton(
+                text="Новая игра",
+                callback_data=f"bj:{game.session_id}:{game.revision}:new",
+            )
+        ]]
 
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -219,7 +230,8 @@ def build_router(
                 "туз — 1 или 11. Обычный перебор — больше 25 и стоит 4 фишки. "
                 "Игроки ниже лидера теряют фиксированный урон: 1 в раундах 1–3, "
                 "2 в раундах 4–7, 3 в раундах 8–11, далее урон растёт на 1 каждые четыре раунда. "
-                "случайно выбирается одно событие на один раунд: «Игра до 17» (17 допустимо, перебор с 18), "
+                "случайно выбирается одно событие на один раунд: «Игра до 17» "
+                "(17 допустимо, перебор с 18), "
                 "«Открытые карты», «Двойная цена» (удвоенный урон) или «Три карты». "
                 "Предметы: Шприц +2; Кости — выбрать одну из двух карт; Шулер "
                 "заставляет выбранного соперника взять случайную карту; "
@@ -242,11 +254,16 @@ def build_router(
 
             result = None
             parts = callback.data.split(":")
-            if len(parts) < 3 or not parts[1].isdigit() or int(parts[1]) != game.revision:
+            if (
+                len(parts) < 4
+                or parts[1] != game.session_id
+                or not parts[2].isdigit()
+                or int(parts[2]) != game.revision
+            ):
                 await callback.answer("Эта кнопка устарела. Используйте /resume.", show_alert=True)
                 return
-            action_name = parts[2]
-            action_args = parts[3:]
+            action_name = parts[3]
+            action_args = parts[4:]
             try:
                 if action_name == "hit":
                     card = hit(game)

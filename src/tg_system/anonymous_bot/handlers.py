@@ -211,32 +211,37 @@ async def recover_pending_deliveries(
     send_pacer = pacer or _SendPacer()
     interrupted = await service.recover_interrupted_deliveries()
     mapped = await service.recover_known_deliveries()
-    pending = await service.pending_deliveries()
     delivered = 0
     uncertain = 0
-    for job in pending:
-        was_delivered, mapping_not_saved = (
-            await _deliver_to_recipient_cancellation_safe(
-                bot,
-                service,
-                int(job["message_id"]),
-                int(job["recipient_telegram_id"]),
-                str(job["text"]),
-                (
-                    int(job["reply_to_message_id"])
-                    if job["reply_to_message_id"] is not None else None
-                ),
-                send_pacer,
+    pending_found = 0
+    while True:
+        pending = await service.pending_deliveries()
+        if not pending:
+            break
+        pending_found += len(pending)
+        for job in pending:
+            was_delivered, mapping_not_saved = (
+                await _deliver_to_recipient_cancellation_safe(
+                    bot,
+                    service,
+                    int(job["message_id"]),
+                    int(job["recipient_telegram_id"]),
+                    str(job["text"]),
+                    (
+                        int(job["reply_to_message_id"])
+                        if job["reply_to_message_id"] is not None else None
+                    ),
+                    send_pacer,
+                )
             )
-        )
-        if was_delivered and not mapping_not_saved:
-            delivered += 1
-        else:
-            uncertain += 1
+            if was_delivered and not mapping_not_saved:
+                delivered += 1
+            else:
+                uncertain += 1
     return {
         "interrupted_marked_uncertain": interrupted,
         "known_mappings_recovered": mapped,
-        "pending_jobs_found": len(pending),
+        "pending_jobs_found": pending_found,
         "pending_deliveries_completed": delivered,
         "pending_deliveries_unresolved": uncertain,
     }
@@ -280,10 +285,11 @@ def build_router(
     database: Database,
     service: AnonymousService,
     activity: ActivityTracker,
+    send_pacer: _SendPacer | None = None,
 ) -> Router:
     router = Router(name="anonymous")
     spam_guard = SpamGuard(database)
-    send_pacer = _SendPacer()
+    send_pacer = send_pacer or _SendPacer()
 
     async def enforce_spam_limit(message: Message) -> bool:
         if message.from_user is None:
@@ -352,6 +358,12 @@ def build_router(
         if status == "rate_limited":
             await message.answer(
                 f"Подожди ещё {result['retry_after']} сек. перед следующим сообщением."
+            )
+            return
+        if status == "overloaded":
+            await message.answer(
+                "Очередь доставки временно переполнена. Сообщение не принято; "
+                "попробуй отправить его позже."
             )
             return
 

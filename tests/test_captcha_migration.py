@@ -18,7 +18,7 @@ async def test_migration_marks_legacy_active_deliveries_as_uncertain(tmp_path):
                 applied_at TEXT NOT NULL
             )"""
         )
-        for version, statements in _MIGRATIONS[:-1]:
+        for version, statements in _MIGRATIONS[:11]:
             for statement in statements:
                 connection.execute(statement)
             connection.execute(

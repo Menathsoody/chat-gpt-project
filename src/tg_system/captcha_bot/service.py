@@ -347,6 +347,33 @@ class CaptchaService:
             )
             await cursor.close()
 
+    async def abandon_permanently_failed_delivery(
+        self,
+        telegram_id: int,
+        *,
+        challenge_number: int,
+        task_expires_at: str,
+    ) -> bool:
+        """Close a challenge after a permanent Telegram rejection."""
+        async with self._database.transaction() as connection:
+            now = self._now()
+            now_text = self._iso(now)
+            cursor = await connection.execute(
+                """UPDATE captcha_state
+                   SET task_status = 'waiting', next_task_at = ?,
+                       challenge_number = NULL, task_expires_at = NULL,
+                       task_message_id = NULL, task_delivered_at = NULL,
+                       delivery_state = 'pending', updated_at = ?
+                   WHERE telegram_id = ? AND task_status = 'active'
+                     AND delivery_state = 'sending' AND task_message_id IS NULL
+                     AND challenge_number = ? AND task_expires_at = ?""",
+                (self._iso(now + self._interval()), now_text, telegram_id,
+                 challenge_number, task_expires_at),
+            )
+            changed = cursor.rowcount == 1
+            await cursor.close()
+            return changed
+
     async def mark_delivery_uncertain(
         self,
         telegram_id: int,

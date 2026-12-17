@@ -4,7 +4,7 @@ import logging
 
 from aiogram import Router
 from aiogram.filters import CommandStart
-from aiogram.types import Message
+from aiogram.types import Message, Update
 
 from tg_system.ai_companion.service import CompanionService, QueueFullError
 from tg_system.core.activity import ActivityTracker
@@ -45,7 +45,7 @@ def build_router(
         )
 
     @router.message()
-    async def chat(message: Message) -> None:
+    async def chat(message: Message, event_update: Update) -> None:
         if message.chat.type != "private" or message.from_user is None:
             return
         if not await enforce_spam_limit(message):
@@ -53,20 +53,45 @@ def build_router(
         if message.text is None:
             await message.answer("Пока я принимаю только текстовые сообщения.")
             return
+        update_id = event_update.update_id
+        claimed = False
         try:
+            claimed = await service.claim_update(update_id, message.from_user.id)
+            if not claimed:
+                logger.info("Ignoring duplicate Companion update_id=%s", update_id)
+                return
             answer = await service.ask(message.from_user.id, message.text)
-            await activity.touch(message.from_user.id)
         except PermissionError:
+            if claimed:
+                await service.release_update(update_id)
             await message.answer("Доступ к боту временно ограничен. Обратись к владельцу.")
         except QueueFullError:
+            if claimed:
+                await service.release_update(update_id)
             await message.answer("Сейчас слишком много запросов. Попробуй немного позже.")
         except ValueError as exc:
+            if claimed:
+                await service.release_update(update_id)
             await message.answer(str(exc))
         except Exception:
+            if claimed:
+                await service.release_update(update_id)
             logger.exception("Companion request failed for telegram_id=%s", message.from_user.id)
             await message.answer("Не удалось получить ответ от модели. Попробуй позже.")
         else:
-            for chunk in split_telegram_text(answer):
-                await message.answer(chunk)
+            try:
+                await activity.touch(message.from_user.id)
+            except Exception:
+                logger.exception(
+                    "Could not update Companion activity for telegram_id=%s",
+                    message.from_user.id,
+                )
+            try:
+                for chunk in split_telegram_text(answer):
+                    await message.answer(chunk)
+                await service.complete_update(update_id)
+            except Exception:
+                await service.release_update(update_id)
+                raise
 
     return router
