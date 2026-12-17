@@ -270,6 +270,7 @@ def test_event_deal_marks_initial_bust_inactive(monkeypatch) -> None:
 def test_old_game_payload_defaults_callback_revision_to_zero() -> None:
     import json
     from dataclasses import asdict
+
     from tg_system.blackjack_bot.service import _decode
 
     payload = asdict(start_game(12345, opponent_count=1))

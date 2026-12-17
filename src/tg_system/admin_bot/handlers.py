@@ -493,7 +493,9 @@ def build_router(
         target = parts[0].lower() if parts else None
         limit = _parse_anonymous_log_limit(parts[1]) if len(parts) == 2 else 20
         if target is not None and target not in BOT_NAMES:
-            await message.answer("Формат: /activity [companion|anonymous|captcha|blackjack] [количество]")
+            await message.answer(
+                "Формат: /activity [companion|anonymous|captcha|blackjack] [количество]"
+            )
             return
         if limit is None:
             await message.answer("Количество должно быть от 1 до 100.")
