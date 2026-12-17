@@ -285,10 +285,11 @@ def build_router(
     database: Database,
     service: AnonymousService,
     activity: ActivityTracker,
+    send_pacer: _SendPacer | None = None,
 ) -> Router:
     router = Router(name="anonymous")
     spam_guard = SpamGuard(database)
-    send_pacer = _SendPacer()
+    send_pacer = send_pacer or _SendPacer()
 
     async def enforce_spam_limit(message: Message) -> bool:
         if message.from_user is None:
