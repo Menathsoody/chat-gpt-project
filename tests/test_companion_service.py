@@ -263,6 +263,9 @@ async def test_companion_update_claim_is_idempotent(database):
     )
     assert await service.claim_update(987654321, 10001) is True
     assert await service.claim_update(987654321, 10001) is False
-    assert await service.claim_update(987654322, 10001) is True
-    await service.release_update(987654321)
+    assert await service.claim_update(987654322, 10002) is True
+    await service.complete_update(987654322)
+    assert await service.claim_update(987654322, 10002) is False
+    assert await service.recover_interrupted_updates() == 1
     assert await service.claim_update(987654321, 10001) is True
+    assert await service.claim_update(987654322, 10002) is False

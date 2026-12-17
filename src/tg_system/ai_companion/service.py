@@ -189,16 +189,32 @@ class CompanionService:
         )
         cursor = await self._database.execute(
             """INSERT OR IGNORE INTO companion_processed_updates
-               (update_id, telegram_id, created_at) VALUES (?, ?, ?)""",
+               (update_id, telegram_id, created_at, status)
+               VALUES (?, ?, ?, 'processing')""",
             (update_id, telegram_id, datetime.now(UTC).isoformat()),
         )
         return cursor == 1
 
-    async def release_update(self, update_id: int) -> None:
-        """Allow Telegram to retry an update when generation failed before completion."""
+    async def complete_update(self, update_id: int) -> None:
+        """Persist successful handling so duplicate Telegram updates stay ignored."""
         await self._database.execute(
-            "DELETE FROM companion_processed_updates WHERE update_id = ?",
+            """UPDATE companion_processed_updates SET status = 'completed'
+               WHERE update_id = ? AND status = 'processing'""",
             (update_id,),
+        )
+
+    async def release_update(self, update_id: int) -> None:
+        """Allow retry after a failed or interrupted update."""
+        await self._database.execute(
+            """DELETE FROM companion_processed_updates
+               WHERE update_id = ? AND status = 'processing'""",
+            (update_id,),
+        )
+
+    async def recover_interrupted_updates(self) -> int:
+        """Remove in-progress claims left by a previous process instance."""
+        return await self._database.execute(
+            "DELETE FROM companion_processed_updates WHERE status = 'processing'"
         )
 
     async def _generate(self, telegram_id: int, text: str) -> str:

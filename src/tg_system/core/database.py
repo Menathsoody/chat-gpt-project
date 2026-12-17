@@ -267,6 +267,13 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         """CREATE INDEX idx_companion_processed_updates_created_at
             ON companion_processed_updates (created_at)""",
     )),
+    (15, (
+        """ALTER TABLE companion_processed_updates ADD COLUMN status TEXT NOT NULL
+            DEFAULT 'completed'
+            CHECK (status IN ('processing', 'completed'))""",
+        """CREATE INDEX idx_companion_processed_updates_status_created_at
+            ON companion_processed_updates (status, created_at)""",
+    )),
 )
 
  

@@ -125,6 +125,7 @@ async def _run() -> None:
             history_scan_limit=settings.companion_history_scan_limit,
             worker_count=settings.companion_max_concurrent_requests,
         )
+        await service.recover_interrupted_updates()
         dispatcher = Dispatcher()
         dispatcher.include_router(build_router(service, activity, SpamGuard(database)))
         await service.start()

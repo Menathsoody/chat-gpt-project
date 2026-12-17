@@ -86,7 +86,12 @@ def build_router(
                     "Could not update Companion activity for telegram_id=%s",
                     message.from_user.id,
                 )
-            for chunk in split_telegram_text(answer):
-                await message.answer(chunk)
+            try:
+                for chunk in split_telegram_text(answer):
+                    await message.answer(chunk)
+                await service.complete_update(update_id)
+            except Exception:
+                await service.release_update(update_id)
+                raise
 
     return router
