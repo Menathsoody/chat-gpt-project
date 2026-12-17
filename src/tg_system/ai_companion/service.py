@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from tg_system.ai_companion.client import LlamaCppClient
@@ -177,6 +177,29 @@ class CompanionService:
                         request.future.set_result(answer)
             finally:
                 self._queue.task_done()
+
+    async def claim_update(self, update_id: int, telegram_id: int) -> bool:
+        """Atomically claim a Telegram update so redelivery cannot regenerate it."""
+        if update_id < 0 or telegram_id <= 0:
+            raise ValueError("Telegram update and user IDs must be valid")
+        await self._access.ensure_user(telegram_id)
+        await self._database.execute(
+            "DELETE FROM companion_processed_updates WHERE created_at < ?",
+            ((datetime.now(UTC) - timedelta(days=30)).isoformat(),),
+        )
+        cursor = await self._database.execute(
+            """INSERT OR IGNORE INTO companion_processed_updates
+               (update_id, telegram_id, created_at) VALUES (?, ?, ?)""",
+            (update_id, telegram_id, datetime.now(UTC).isoformat()),
+        )
+        return cursor == 1
+
+    async def release_update(self, update_id: int) -> None:
+        """Allow Telegram to retry an update when generation failed before completion."""
+        await self._database.execute(
+            "DELETE FROM companion_processed_updates WHERE update_id = ?",
+            (update_id,),
+        )
 
     async def _generate(self, telegram_id: int, text: str) -> str:
         prompt = await self._read_system_prompt()

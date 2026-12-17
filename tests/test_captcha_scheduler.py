@@ -17,6 +17,7 @@ class FakeService:
         self.retry_delays = []
         self.saved: list[tuple[int, int, str]] = []
         self.uncertain: list[tuple[int, int, str]] = []
+        self.permanent_failures: list[tuple[int, int, str]] = []
         self.due = True
 
     async def recover_uncertain_deliveries(self):
@@ -53,6 +54,13 @@ class FakeService:
         self.deferred.append((telegram_id, challenge_number, task_expires_at))
         self.retry_delays.append(retry_delay)
         self.due = True
+
+    async def abandon_permanently_failed_delivery(
+        self, telegram_id: int, *, challenge_number: int, task_expires_at: str
+    ) -> bool:
+        self.permanent_failures.append((telegram_id, challenge_number, task_expires_at))
+        self.due = False
+        return True
 
     async def mark_delivery_uncertain(
         self,
@@ -245,7 +253,7 @@ async def test_message_id_persistence_finishes_before_scheduler_cancellation(
 
 
 @pytest.mark.asyncio
-async def test_permanent_telegram_delivery_error_retries_after_30_minutes(
+async def test_permanent_telegram_delivery_error_closes_challenge_without_retry(
     monkeypatch, caplog
 ) -> None:
     service = FakeService()
@@ -264,12 +272,13 @@ async def test_permanent_telegram_delivery_error_retries_after_30_minutes(
     with pytest.raises(asyncio.CancelledError):
         await run_scheduler(bot, service, interval=1)
 
-    assert service.retry_delays == [timedelta(minutes=30)]
-    assert service.deferred == [
+    assert service.retry_delays == []
+    assert service.deferred == []
+    assert service.permanent_failures == [
         (12345, 42, "2026-12-06T13:00:00+00:00")
     ]
     assert service.uncertain == []
-    assert "same challenge will be retried after 30 minutes" in caplog.text
+    assert "challenge closed" in caplog.text
 
 
 @pytest.mark.asyncio

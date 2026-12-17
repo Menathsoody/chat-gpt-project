@@ -256,6 +256,15 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         """DROP TABLE supervisor_child_processes_v12""",
         """CREATE INDEX idx_supervisor_child_processes_pid ON supervisor_child_processes (pid)""",
     )),
+    (14, (
+        """CREATE TABLE companion_processed_updates (
+            update_id INTEGER PRIMARY KEY CHECK (update_id >= 0),
+            telegram_id INTEGER NOT NULL REFERENCES users(telegram_id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL
+        )""",
+        """CREATE INDEX idx_companion_processed_updates_created_at
+            ON companion_processed_updates (created_at)""",
+    )),
 )
 
  

@@ -45,7 +45,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
                 [
                     InlineKeyboardButton(
                         text=f"Убрать {card.display()}",
-                        callback_data=f"bj:{game.revision}:card:{index}",
+                        callback_data=f"bj:{game.session_id}:{game.revision}:card:{index}",
                     )
                 ]
                 for index, card in enumerate(game.human.cards)
@@ -55,7 +55,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
                 [
                     InlineKeyboardButton(
                         text=player.name,
-                        callback_data=f"bj:{game.revision}:target:{index}",
+                        callback_data=f"bj:{game.session_id}:{game.revision}:target:{index}",
                     )
                 ]
                 for index, player in enumerate(
@@ -65,8 +65,8 @@ def _keyboard(game) -> InlineKeyboardMarkup:
         else:
             rows = [
                 [
-                    InlineKeyboardButton(text="Взять карту", callback_data=f"bj:{game.revision}:hit"),
-                    InlineKeyboardButton(text="Остановиться", callback_data=f"bj:{game.revision}:stand"),
+                    InlineKeyboardButton(text="Взять карту", callback_data=f"bj:{game.session_id}:{game.revision}:hit"),
+                    InlineKeyboardButton(text="Остановиться", callback_data=f"bj:{game.session_id}:{game.revision}:stand"),
                 ]
             ]
             if game.human.inventory:
@@ -74,7 +74,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
                     [
                         InlineKeyboardButton(
                             text=ITEM_LABELS[item],
-                            callback_data=f"bj:{game.revision}:use:{item}",
+                            callback_data=f"bj:{game.session_id}:{game.revision}:use:{item}",
                         )
                         for item in game.human.inventory
                     ]
@@ -84,7 +84,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
             [
                 InlineKeyboardButton(
                     text=ITEM_LABELS[item],
-                    callback_data=f"bj:{game.revision}:item:{item}",
+                    callback_data=f"bj:{game.session_id}:{game.revision}:item:{item}",
                 )
             ]
             for item in game.pending_items
@@ -94,12 +94,12 @@ def _keyboard(game) -> InlineKeyboardMarkup:
             [
                 InlineKeyboardButton(
                     text="Следующий раунд",
-                    callback_data=f"bj:{game.revision}:next",
+                    callback_data=f"bj:{game.session_id}:{game.revision}:next",
                 )
             ]
         ]
     elif game.phase == "finished":
-        rows = [[InlineKeyboardButton(text="Новая игра", callback_data=f"bj:{game.revision}:new")]]
+        rows = [[InlineKeyboardButton(text="Новая игра", callback_data=f"bj:{game.session_id}:{game.revision}:new")]]
 
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

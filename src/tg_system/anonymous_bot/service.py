@@ -11,6 +11,9 @@ from tg_system.core.telegram_text import telegram_text_length
 class AnonymousService:
     """Persist anonymous messages and recoverable per-recipient delivery jobs."""
 
+    MAX_PENDING_DELIVERIES = 10_000
+    DELIVERY_BATCH_SIZE = 250
+
     def __init__(
         self,
         database: Database,
@@ -111,14 +114,6 @@ class AnonymousService:
             )
             message_id = int(cursor.lastrowid)
             await cursor.close()
-            await connection.execute(
-                """INSERT INTO anonymous_rate_limits (telegram_id, last_message_at)
-                   VALUES (?, ?)
-                   ON CONFLICT(telegram_id) DO UPDATE SET
-                       last_message_at = excluded.last_message_at""",
-                (author_id, now_text),
-            )
-
             cursor = await connection.execute(
                 """SELECT p.telegram_id, d.telegram_message_id AS reply_to_message_id
                    FROM anonymous_participants AS p
@@ -148,6 +143,27 @@ class AnonymousService:
             ]
             await cursor.close()
 
+            cursor = await connection.execute(
+                "SELECT COUNT(*) AS pending_count FROM anonymous_delivery_outbox "
+                "WHERE status IN ('pending', 'sending')"
+            )
+            pending_row = await cursor.fetchone()
+            await cursor.close()
+            pending_count = int(pending_row["pending_count"] or 0)
+            if pending_count + len(recipients) > self.MAX_PENDING_DELIVERIES:
+                await connection.execute(
+                    "DELETE FROM anonymous_messages WHERE id = ?", (message_id,)
+                )
+                return {"status": "overloaded", "retry_after": 60}
+
+            await connection.execute(
+                """INSERT INTO anonymous_rate_limits (telegram_id, last_message_at)
+                   VALUES (?, ?)
+                   ON CONFLICT(telegram_id) DO UPDATE SET
+                       last_message_at = excluded.last_message_at""",
+                (author_id, now_text),
+            )
+
             for recipient in recipients:
                 await connection.execute(
                     """INSERT INTO anonymous_delivery_outbox
@@ -170,15 +186,21 @@ class AnonymousService:
             "recipients": recipients,
         }
 
-    async def pending_deliveries(self) -> list[dict[str, int | str | None]]:
-        """Return queued jobs; sending jobs are never automatically replayed."""
+    async def pending_deliveries(
+        self, limit: int = DELIVERY_BATCH_SIZE
+    ) -> list[dict[str, int | str | None]]:
+        """Return a bounded page of queued jobs; sending jobs are never replayed."""
+        if not 1 <= limit <= self.DELIVERY_BATCH_SIZE:
+            raise ValueError("Delivery batch limit is out of range")
         rows = await self._database.fetch_all(
             """SELECT o.message_id, o.recipient_telegram_id, o.reply_to_telegram_message_id,
                       m.text
                FROM anonymous_delivery_outbox AS o
                JOIN anonymous_messages AS m ON m.id = o.message_id
                WHERE o.status = 'pending'
-               ORDER BY o.created_at, o.message_id, o.recipient_telegram_id"""
+               ORDER BY o.created_at, o.message_id, o.recipient_telegram_id
+               LIMIT ?""",
+            (limit,),
         )
         return [
             {

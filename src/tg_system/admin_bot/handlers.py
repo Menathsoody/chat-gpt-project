@@ -78,6 +78,7 @@ async def _load_anonymous_logs(database: Database, limit: int) -> list[dict[str,
                   COUNT(o.recipient_telegram_id) AS recipient_count,
                   SUM(CASE WHEN o.status = 'sent' THEN 1 ELSE 0 END) AS sent_count,
                   SUM(CASE WHEN o.status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
+                  SUM(CASE WHEN o.status = 'sending' THEN 1 ELSE 0 END) AS sending_count,
                   SUM(CASE WHEN o.status = 'uncertain' THEN 1 ELSE 0 END) AS uncertain_count,
                   SUM(CASE WHEN o.status = 'failed' THEN 1 ELSE 0 END) AS failed_count
            FROM anonymous_messages AS m
@@ -99,6 +100,7 @@ async def _load_anonymous_logs(database: Database, limit: int) -> list[dict[str,
             "recipient_count": int(row["recipient_count"] or 0),
             "sent_count": int(row["sent_count"] or 0),
             "pending_count": int(row["pending_count"] or 0),
+            "sending_count": int(row["sending_count"] or 0),
             "uncertain_count": int(row["uncertain_count"] or 0),
             "failed_count": int(row["failed_count"] or 0),
         }
@@ -285,7 +287,7 @@ def build_router(
     async def enqueue_process(message: Message, command: CommandObject, action: str) -> None:
         name = (command.args or "").strip().lower()
         if name not in BOT_NAMES:
-            await message.answer("Укажи бота: companion, anonymous или captcha.")
+            await message.answer("Укажи бота: companion, anonymous, captcha или blackjack.")
             return
         command_id = await command_queue.enqueue(name, action)
         await message.answer(
@@ -489,7 +491,7 @@ def build_router(
         target = parts[0].lower() if parts else None
         limit = _parse_anonymous_log_limit(parts[1]) if len(parts) == 2 else 20
         if target is not None and target not in BOT_NAMES:
-            await message.answer("Формат: /activity [companion|anonymous|captcha] [количество]")
+            await message.answer("Формат: /activity [companion|anonymous|captcha|blackjack] [количество]")
             return
         if limit is None:
             await message.answer("Количество должно быть от 1 до 100.")
@@ -530,6 +532,7 @@ def build_router(
                 f"Ответ на внутреннее сообщение: {row['reply_to_message_id'] or 'нет'}\n"
                 f"Доставка: отправлено {row['sent_count']}/{row['recipient_count']}; "
                 f"ожидает {row['pending_count']}; "
+                f"отправляется {row['sending_count']}; "
                 f"неопределённо {row['uncertain_count']}; "
                 f"ошибок {row['failed_count']}"
             )
@@ -540,7 +543,7 @@ def build_router(
     async def stats(message: Message, command: CommandObject) -> None:
         target = (command.args or "").strip().lower() or None
         if target is not None and target not in BOT_NAMES:
-            await message.answer("Формат: /stats [companion|anonymous|captcha]")
+            await message.answer("Формат: /stats [companion|anonymous|captcha|blackjack]")
             return
         if target is None:
             rows = await database.fetch_all(

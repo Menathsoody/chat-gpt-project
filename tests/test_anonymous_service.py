@@ -363,3 +363,23 @@ async def test_rate_limit_clock_is_read_after_waiting_for_sqlite_lock(
         if transaction_open and first_transaction is not None:
             await first_transaction.__aexit__(None, None, None)
         await second.close()
+
+
+@pytest.mark.asyncio
+async def test_outbox_admission_control_rejects_without_consuming_rate_limit(database):
+    service = await add_participants(database, 101, 202, 303)
+    service.MAX_PENDING_DELIVERIES = 1
+    result = await service.prepare_message(101, "over capacity")
+    assert result["status"] == "overloaded"
+    assert await database.fetch_one("SELECT id FROM anonymous_messages") is None
+    assert await database.fetch_one(
+        "SELECT telegram_id FROM anonymous_rate_limits WHERE telegram_id = ?", (101,)
+    ) is None
+
+
+@pytest.mark.asyncio
+async def test_pending_deliveries_are_returned_in_bounded_batches(database):
+    service = await add_participants(database, 101, 202, 303)
+    await service.prepare_message(101, "first")
+    jobs = await service.pending_deliveries(limit=1)
+    assert len(jobs) == 1
