@@ -486,7 +486,9 @@ def build_router(
     async def activity_log(message: Message, command: CommandObject) -> None:
         parts = (command.args or "").split()
         if len(parts) > 2:
-            await message.answer("Формат: /activity [companion|anonymous|captcha|blackjack] [количество]")
+            await message.answer(
+                "Формат: /activity [companion|anonymous|captcha|blackjack] [количество]"
+            )
             return
         target = parts[0].lower() if parts else None
         limit = _parse_anonymous_log_limit(parts[1]) if len(parts) == 2 else 20

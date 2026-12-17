@@ -82,7 +82,10 @@ def build_router(
             try:
                 await activity.touch(message.from_user.id)
             except Exception:
-                logger.exception("Could not update Companion activity for telegram_id=%s", message.from_user.id)
+                logger.exception(
+                    "Could not update Companion activity for telegram_id=%s",
+                    message.from_user.id,
+                )
             for chunk in split_telegram_text(answer):
                 await message.answer(chunk)
 

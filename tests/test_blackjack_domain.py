@@ -208,7 +208,11 @@ def test_human_is_not_offered_items_after_elimination() -> None:
         telegram_id=12345,
         round_number=1,
         players=[
-            Player("Вы", chips=1, cards=[Card("10", "♠"), Card("10", "♥"), Card("6", "♦")], is_human=True),
+            Player(
+                "Вы", chips=1,
+                cards=[Card("10", "♠"), Card("10", "♥"), Card("6", "♦")],
+                is_human=True,
+            ),
             Player("Соперник 1", cards=[Card("10", "♦"), Card("10", "♣")]),
             Player("Соперник 2", cards=[Card("9", "♦"), Card("9", "♣")]),
         ],
@@ -230,7 +234,11 @@ def test_ai_uses_syringe_on_its_own_turn() -> None:
         round_number=1,
         players=[
             Player("Вы", cards=[Card("10", "♠"), Card("10", "♥")], is_human=True),
-            Player("Соперник 1", chips=3, cards=[Card("10", "♦"), Card("8", "♣")], inventory=["syringe"]),
+            Player(
+                "Соперник 1", chips=3,
+                cards=[Card("10", "♦"), Card("8", "♣")],
+                inventory=["syringe"],
+            ),
         ],
         deck=[],
         turn_index=1,
@@ -260,8 +268,8 @@ def test_event_deal_marks_initial_bust_inactive(monkeypatch) -> None:
 
 
 def test_old_game_payload_defaults_callback_revision_to_zero() -> None:
-    from dataclasses import asdict
     import json
+    from dataclasses import asdict
     from tg_system.blackjack_bot.service import _decode
 
     payload = asdict(start_game(12345, opponent_count=1))

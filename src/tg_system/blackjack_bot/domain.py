@@ -177,7 +177,10 @@ def _ai_turn(game: Game, opponent: Player) -> None:
         if safe:
             selected = min(
                 safe,
-                key=lambda i: (evaluated[i].total > stop_score, abs(stop_score - evaluated[i].total)),
+                key=lambda i: (
+                    evaluated[i].total > stop_score,
+                    abs(stop_score - evaluated[i].total),
+                ),
             )
         else:
             selected = min(range(2), key=lambda i: evaluated[i].total)

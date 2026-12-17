@@ -18,8 +18,8 @@ from tg_system.blackjack_bot.domain import (
     hit,
     next_round,
     resolve_round,
-    start_game,
     stand,
+    start_game,
     use_item,
 )
 from tg_system.blackjack_bot.service import BlackjackService
@@ -65,8 +65,14 @@ def _keyboard(game) -> InlineKeyboardMarkup:
         else:
             rows = [
                 [
-                    InlineKeyboardButton(text="Взять карту", callback_data=f"bj:{game.session_id}:{game.revision}:hit"),
-                    InlineKeyboardButton(text="Остановиться", callback_data=f"bj:{game.session_id}:{game.revision}:stand"),
+                    InlineKeyboardButton(
+                        text="Взять карту",
+                        callback_data=f"bj:{game.session_id}:{game.revision}:hit",
+                    ),
+                    InlineKeyboardButton(
+                        text="Остановиться",
+                        callback_data=f"bj:{game.session_id}:{game.revision}:stand",
+                    ),
                 ]
             ]
             if game.human.inventory:
@@ -99,7 +105,12 @@ def _keyboard(game) -> InlineKeyboardMarkup:
             ]
         ]
     elif game.phase == "finished":
-        rows = [[InlineKeyboardButton(text="Новая игра", callback_data=f"bj:{game.session_id}:{game.revision}:new")]]
+        rows = [[
+            InlineKeyboardButton(
+                text="Новая игра",
+                callback_data=f"bj:{game.session_id}:{game.revision}:new",
+            )
+        ]]
 
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -219,7 +230,8 @@ def build_router(
                 "туз — 1 или 11. Обычный перебор — больше 25 и стоит 4 фишки. "
                 "Игроки ниже лидера теряют фиксированный урон: 1 в раундах 1–3, "
                 "2 в раундах 4–7, 3 в раундах 8–11, далее урон растёт на 1 каждые четыре раунда. "
-                "случайно выбирается одно событие на один раунд: «Игра до 17» (17 допустимо, перебор с 18), "
+                "случайно выбирается одно событие на один раунд: «Игра до 17» "
+                "(17 допустимо, перебор с 18), "
                 "«Открытые карты», «Двойная цена» (удвоенный урон) или «Три карты». "
                 "Предметы: Шприц +2; Кости — выбрать одну из двух карт; Шулер "
                 "заставляет выбранного соперника взять случайную карту; "

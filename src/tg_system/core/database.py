@@ -245,7 +245,9 @@ _MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         """CREATE INDEX idx_spam_events_received_at ON spam_events (received_at)""",
         """ALTER TABLE supervisor_child_processes RENAME TO supervisor_child_processes_v12""",
         """CREATE TABLE supervisor_child_processes (
-            process_name TEXT NOT NULL CHECK (process_name IN ('companion', 'anonymous', 'captcha', 'blackjack')),
+            process_name TEXT NOT NULL CHECK (
+                process_name IN ('companion', 'anonymous', 'captcha', 'blackjack')
+            ),
             pid INTEGER NOT NULL CHECK (pid > 0),
             create_time REAL NOT NULL CHECK (create_time > 0),
             updated_at TEXT NOT NULL,
