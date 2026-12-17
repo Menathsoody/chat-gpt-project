@@ -42,6 +42,7 @@ def _decode(raw: str) -> Game:
         event_name=data.get("event_name"),
         revealed=bool(data.get("revealed", False)),
         revision=int(data.get("revision", 0)),
+        session_id=str(data.get("session_id") or "legacy"),
     )
 
 

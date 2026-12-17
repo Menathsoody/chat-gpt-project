@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import random
+import uuid
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -80,6 +81,7 @@ class Game:
     event_name: str | None = None
     revealed: bool = False
     revision: int = 0
+    session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
     @property
     def human(self) -> Player:

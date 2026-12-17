@@ -35,7 +35,7 @@ def _keyboard(game) -> InlineKeyboardMarkup:
                 [
                     InlineKeyboardButton(
                         text=f"Взять {card.display()}",
-                        callback_data=f"bj:{game.revision}:card:{index}",
+                        callback_data=f"bj:{game.session_id}:{game.revision}:card:{index}",
                     )
                 ]
                 for index, card in enumerate(game.pending_cards)
@@ -242,11 +242,16 @@ def build_router(
 
             result = None
             parts = callback.data.split(":")
-            if len(parts) < 3 or not parts[1].isdigit() or int(parts[1]) != game.revision:
+            if (
+                len(parts) < 4
+                or parts[1] != game.session_id
+                or not parts[2].isdigit()
+                or int(parts[2]) != game.revision
+            ):
                 await callback.answer("Эта кнопка устарела. Используйте /resume.", show_alert=True)
                 return
-            action_name = parts[2]
-            action_args = parts[3:]
+            action_name = parts[3]
+            action_args = parts[4:]
             try:
                 if action_name == "hit":
                     card = hit(game)

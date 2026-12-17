@@ -280,3 +280,11 @@ def test_dice_choice_that_busts_ends_human_turn() -> None:
     assert game.human.busted
     assert not game.human.active
     assert game.turn_index == 1
+
+
+def test_new_games_receive_distinct_session_ids():
+    first = start_game(123456)
+    second = start_game(123456)
+    assert first.session_id
+    assert second.session_id
+    assert first.session_id != second.session_id
