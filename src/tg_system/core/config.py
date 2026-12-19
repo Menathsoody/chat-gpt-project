@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     anonymous_bot_token: str | None = None
     captcha_bot_token: str | None = None
     blackjack_bot_token: str | None = None
+    telegram_proxy: str | None = None
     database_path: Path = Path("data/tg_system.sqlite3")
     backup_directory: Path = Path("backups")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
@@ -85,6 +86,37 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator("telegram_proxy", mode="before")
+    @classmethod
+    def validate_telegram_proxy(cls, value: object) -> object:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Telegram proxy must be a URL string")
+        normalized = value.strip()
+        if not normalized:
+            return None
+        try:
+            parsed = urlsplit(normalized)
+            hostname = parsed.hostname
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError("Telegram proxy URL is malformed") from exc
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not hostname
+            or port == 0
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+            or any(character.isspace() for character in normalized)
+        ):
+            raise ValueError(
+                "Telegram proxy must be a valid http:// or https:// URL "
+                "without a path, query, or fragment"
+            )
+        return normalized
 
     @field_validator("companion_api_base_url")
     @classmethod
