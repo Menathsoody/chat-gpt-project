@@ -16,6 +16,7 @@ from tg_system.core.bot_lock import BotAlreadyRunningError, BotInstanceLock
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
+from tg_system.core.telegram import create_telegram_bot
 from tg_system.core.parent_guard import (
     start_supervisor_parent_guard,
     stop_supervisor_parent_guard,
@@ -105,7 +106,7 @@ async def _run() -> None:
             )
             await runtime.start()
 
-        bot = Bot(token=settings.companion_bot_token)
+        bot = create_telegram_bot(settings.companion_bot_token, settings.telegram_proxy)
         client = LlamaCppClient(
             settings.companion_api_base_url,
             timeout=settings.companion_request_timeout_seconds,
