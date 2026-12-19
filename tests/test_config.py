@@ -11,6 +11,32 @@ def test_empty_tokens_are_treated_as_unset():
     assert settings.admin_bot_token is None
 
 
+def test_telegram_proxy_is_normalized():
+    settings = Settings(
+        _env_file=None,
+        telegram_proxy="  http://127.0.0.1:10809  ",
+    )
+    assert settings.telegram_proxy == "http://127.0.0.1:10809"
+
+
+@pytest.mark.parametrize(
+    "proxy",
+    [
+        "ftp://proxy.example:8080",
+        "http://",
+        "http://proxy.example:invalid",
+        "http://proxy.example:0",
+        "http://proxy.example/path",
+        "http://proxy.example?token=value",
+        "http://proxy.example/#fragment",
+        "http://proxy .example:8080",
+    ],
+)
+def test_invalid_telegram_proxy_urls_are_rejected(proxy):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, telegram_proxy=proxy)
+
+
 def test_invalid_sqlite_timeout_is_rejected():
     with pytest.raises(ValidationError):
         Settings(_env_file=None, sqlite_busy_timeout_ms=-1)

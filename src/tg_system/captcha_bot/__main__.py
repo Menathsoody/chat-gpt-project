@@ -17,6 +17,7 @@ from tg_system.core.parent_guard import (
     start_supervisor_parent_guard,
     stop_supervisor_parent_guard,
 )
+from tg_system.core.telegram import create_telegram_bot
 
 
 async def _run() -> None:
@@ -35,7 +36,7 @@ async def _run() -> None:
         await instance_lock.acquire(wait=parent_guard_task is not None)
         await database.open()
         await activity.recover_stale_sessions()
-        bot = Bot(token=settings.captcha_bot_token)
+        bot = create_telegram_bot(settings.captcha_bot_token, settings.telegram_proxy)
         dispatcher = Dispatcher()
         service = CaptchaService(database)
         dispatcher.include_router(build_router(database, service, activity))

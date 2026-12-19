@@ -42,6 +42,7 @@ services:
       TG_SYSTEM_DATABASE_PATH: /app/data/tg_system.sqlite3
       TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS: ${TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS:-5000}
       TG_SYSTEM_LOG_LEVEL: ${TG_SYSTEM_LOG_LEVEL:-INFO}
+      TG_SYSTEM_TELEGRAM_PROXY: ${TG_SYSTEM_TELEGRAM_PROXY:-}
       TG_SYSTEM_BACKUP_DIRECTORY: /backups
     volumes:
       - tg_system_data:/app/data

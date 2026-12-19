@@ -489,6 +489,7 @@ class ProcessManager:
                     "TG_SYSTEM_DATABASE_PATH",
                     "TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS",
                     "TG_SYSTEM_LOG_LEVEL",
+                    "TG_SYSTEM_TELEGRAM_PROXY",
                 }
                 or key.startswith(bot_prefix)
             )

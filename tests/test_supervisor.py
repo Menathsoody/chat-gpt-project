@@ -51,6 +51,7 @@ def test_child_environment_exposes_only_selected_bot_settings(database, monkeypa
         "TG_SYSTEM_DATABASE_PATH": "/data/db.sqlite3",
         "TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS": "5000",
         "TG_SYSTEM_LOG_LEVEL": "INFO",
+        "TG_SYSTEM_TELEGRAM_PROXY": "http://127.0.0.1:10809",
         "TG_SYSTEM_COMPANION_BOT_TOKEN": "companion-secret",
         "TG_SYSTEM_COMPANION_API_KEY": "model-secret",
         "TG_SYSTEM_ANONYMOUS_BOT_TOKEN": "anonymous-secret",
@@ -74,6 +75,7 @@ def test_child_environment_exposes_only_selected_bot_settings(database, monkeypa
     environment = ProcessManager._child_environment(default_registry()["companion"])
 
     assert environment["TG_SYSTEM_DATABASE_PATH"] == "/data/db.sqlite3"
+    assert environment["TG_SYSTEM_TELEGRAM_PROXY"] == "http://127.0.0.1:10809"
     assert environment["TG_SYSTEM_COMPANION_BOT_TOKEN"] == "companion-secret"
     assert environment["TG_SYSTEM_COMPANION_API_KEY"] == "model-secret"
     assert environment["TG_SYSTEM_DISABLE_DOTENV"] == "1"
@@ -844,6 +846,7 @@ def test_child_environment_includes_selected_settings_loaded_from_dotenv(
         "TG_SYSTEM_DATABASE_PATH",
         "TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS",
         "TG_SYSTEM_LOG_LEVEL",
+        "TG_SYSTEM_TELEGRAM_PROXY",
         "TG_SYSTEM_ANONYMOUS_BOT_TOKEN",
         "TG_SYSTEM_COMPANION_BOT_TOKEN",
         "TG_SYSTEM_COMPANION_API_KEY",
@@ -856,6 +859,7 @@ def test_child_environment_includes_selected_settings_loaded_from_dotenv(
         database_path=Path("/dotenv/data.sqlite3"),
         sqlite_busy_timeout_ms=7000,
         log_level="DEBUG",
+        telegram_proxy="http://127.0.0.1:10809",
         anonymous_bot_token="anonymous-from-dotenv",
         companion_bot_token="companion-from-dotenv",
         companion_api_key="companion-model-key",
@@ -873,6 +877,7 @@ def test_child_environment_includes_selected_settings_loaded_from_dotenv(
     assert Path(anonymous["TG_SYSTEM_DATABASE_PATH"]) == Path("/dotenv/data.sqlite3")
     assert anonymous["TG_SYSTEM_SQLITE_BUSY_TIMEOUT_MS"] == "7000"
     assert anonymous["TG_SYSTEM_LOG_LEVEL"] == "DEBUG"
+    assert anonymous["TG_SYSTEM_TELEGRAM_PROXY"] == "http://127.0.0.1:10809"
     assert anonymous["TG_SYSTEM_ANONYMOUS_BOT_TOKEN"] == "anonymous-from-dotenv"
     assert "TG_SYSTEM_COMPANION_BOT_TOKEN" not in anonymous
     assert "TG_SYSTEM_COMPANION_API_KEY" not in anonymous
