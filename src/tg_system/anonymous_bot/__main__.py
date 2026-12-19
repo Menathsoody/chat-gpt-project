@@ -16,6 +16,7 @@ from tg_system.core.bot_lock import BotAlreadyRunningError, BotInstanceLock
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
+from tg_system.core.telegram import create_telegram_bot
 from tg_system.core.parent_guard import (
     start_supervisor_parent_guard,
     stop_supervisor_parent_guard,
@@ -37,7 +38,7 @@ async def _run() -> None:
         await instance_lock.acquire(wait=parent_guard_task is not None)
         await database.open()
         await activity.recover_stale_sessions()
-        bot = Bot(token=settings.anonymous_bot_token)
+        bot = create_telegram_bot(settings.anonymous_bot_token, settings.telegram_proxy)
         anonymous_service = AnonymousService(database)
         send_pacer = _SendPacer()
         dispatcher = Dispatcher()
