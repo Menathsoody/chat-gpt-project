@@ -13,11 +13,11 @@ from tg_system.core.bot_lock import BotAlreadyRunningError, BotInstanceLock
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
-from tg_system.core.telegram import create_telegram_bot
 from tg_system.core.parent_guard import (
     start_supervisor_parent_guard,
     stop_supervisor_parent_guard,
 )
+from tg_system.core.telegram import create_telegram_bot
 
 
 async def _run() -> None:
