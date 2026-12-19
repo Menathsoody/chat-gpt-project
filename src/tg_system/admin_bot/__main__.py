@@ -11,6 +11,7 @@ from tg_system.core.bot_lock import BotAlreadyRunningError, BotInstanceLock
 from tg_system.core.config import get_settings
 from tg_system.core.database import Database
 from tg_system.core.logging import configure_logging
+from tg_system.core.telegram import create_telegram_bot
 from tg_system.supervisor.command_queue import SupervisorCommandQueue
 from tg_system.supervisor.registry import default_registry
 
@@ -29,7 +30,7 @@ async def _run() -> None:
     try:
         await instance_lock.acquire()
         await database.open()
-        bot = Bot(token=settings.admin_bot_token)
+        bot = create_telegram_bot(settings.admin_bot_token, settings.telegram_proxy)
         dispatcher = Dispatcher()
         registry = default_registry()
         queue = SupervisorCommandQueue(database, registry)
